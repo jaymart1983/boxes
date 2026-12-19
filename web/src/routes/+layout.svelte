@@ -98,10 +98,8 @@
 			</a>
 			<nav class="desktop-nav">
 				<a href="/" class:active={currentPath === '/'}>Boxes</a>
-				<a href="/scan" class:active={currentPath.startsWith('/scan')}>Scan</a>
 				<a href="/locations" class:active={currentPath.startsWith('/locations')}>Locations</a>
 				<a href="/dispositions" class:active={currentPath.startsWith('/dispositions')}>Donated / Sold</a>
-				<a href="/inbox" class:active={currentPath.startsWith('/inbox')}>Inbox</a>
 				<a href="/labels" class:active={currentPath.startsWith('/labels')}>Labels</a>
 				<a href="/settings" class:active={currentPath.startsWith('/settings')}>Settings</a>
 			</nav>
@@ -118,9 +116,9 @@
 
 	<nav class="mobile-nav no-print" aria-label="Primary navigation">
 		<a href="/" class:active={currentPath === '/'}>Boxes</a>
-		<a href="/scan" class:active={currentPath.startsWith('/scan')}>Scan</a>
-		<button type="button" class="snap-pill" onclick={() => (snapOpen = true)}>+ Snap</button>
 		<a href="/locations" class:active={currentPath.startsWith('/locations')}>Locations</a>
+		<button type="button" class="snap-pill" onclick={() => (snapOpen = true)}>+ Snap</button>
+		<a href="/dispositions" class:active={currentPath.startsWith('/dispositions')}>Donated</a>
 		<a href="/settings" class:active={currentPath.startsWith('/settings')}>More</a>
 	</nav>
 

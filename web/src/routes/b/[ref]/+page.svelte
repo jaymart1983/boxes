@@ -2,7 +2,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
-	import { apiFetch, formatBoxNumber, type BoxDetail, type StorageLocation } from '$lib/api';
+	import { apiFetch, formatBoxNumber, type BoxDetail, type BoxItem, type StorageLocation } from '$lib/api';
 	import { boxShareUrl } from '$lib/qr';
 	import QrSvg from '$lib/components/QrSvg.svelte';
 	import QuickSnapModal from '$lib/components/QuickSnapModal.svelte';
@@ -14,7 +14,8 @@
 	let errorMsg = $state('');
 	let okMsg = $state('');
 
-	// Editable box fields
+	// Editable box fields (including box_number in case AI misread a handwritten number)
+	let editBoxNumber = $state('');
 	let editTitle = $state('');
 	let editRoom = $state('');
 	let editStatus = $state('packing');
@@ -31,6 +32,13 @@
 	let itemColor = $state('');
 	let addingItem = $state(false);
 
+	// Inline item editing (for fixing AI mistakes quickly)
+	let editingItemId = $state<number | null>(null);
+	let editItemName = $state('');
+	let editItemColor = $state('');
+	let editItemQty = $state(1);
+	let savingItem = $state(false);
+
 	let snapOpen = $state(false);
 
 	async function loadBox() {
@@ -43,6 +51,7 @@
 			]);
 			box = b;
 			locations = l.locations;
+			editBoxNumber = b.box_number !== null ? String(b.box_number) : '';
 			editTitle = b.title;
 			editRoom = b.category_room;
 			editStatus = b.status;
@@ -66,21 +75,30 @@
 		errorMsg = '';
 		okMsg = '';
 		try {
-			box = await apiFetch<BoxDetail>(`/api/boxes/${encodeURIComponent(refParam)}`, {
+			const payload: Record<string, unknown> = {
+				title: editTitle,
+				category_room: editRoom,
+				status: editStatus,
+				location_id: editLocId ? Number(editLocId) : null,
+				clear_location: !editLocId,
+				position_hint: editPos,
+				notes: editNotes,
+				is_fragile: editFragile,
+				is_priority: editPriority
+			};
+			const parsedNum = editBoxNumber.trim() ? Number(editBoxNumber.trim()) : null;
+			if (parsedNum && parsedNum !== box.box_number) {
+				payload.box_number = parsedNum;
+			}
+			const updated = await apiFetch<BoxDetail>(`/api/boxes/${encodeURIComponent(refParam)}`, {
 				method: 'PATCH',
-				body: JSON.stringify({
-					title: editTitle,
-					category_room: editRoom,
-					status: editStatus,
-					location_id: editLocId ? Number(editLocId) : null,
-					clear_location: !editLocId,
-					position_hint: editPos,
-					notes: editNotes,
-					is_fragile: editFragile,
-					is_priority: editPriority
-				})
+				body: JSON.stringify(payload)
 			});
+			box = updated;
 			okMsg = 'Box saved.';
+			if (parsedNum && String(parsedNum) !== refParam) {
+				goto(`/b/${parsedNum}`, { replaceState: true });
+			}
 		} catch (err) {
 			errorMsg = err instanceof Error ? err.message : 'Failed to save.';
 		} finally {
@@ -110,6 +128,36 @@
 			errorMsg = err instanceof Error ? err.message : 'Failed to add item.';
 		} finally {
 			addingItem = false;
+		}
+	}
+
+	function startEditItem(it: BoxItem) {
+		editingItemId = it.id;
+		editItemName = it.name;
+		editItemColor = it.color_details;
+		editItemQty = it.quantity;
+	}
+
+	async function saveEditItem(e: Event) {
+		e.preventDefault();
+		if (!box || editingItemId === null || !editItemName.trim()) return;
+		savingItem = true;
+		errorMsg = '';
+		try {
+			await apiFetch(`/api/boxes/${encodeURIComponent(refParam)}/items/${editingItemId}`, {
+				method: 'PATCH',
+				body: JSON.stringify({
+					name: editItemName.trim(),
+					color_details: editItemColor.trim(),
+					quantity: editItemQty
+				})
+			});
+			editingItemId = null;
+			await loadBox();
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Failed to update item.';
+		} finally {
+			savingItem = false;
 		}
 	}
 
@@ -157,7 +205,7 @@
 	<p class="muted">Loading box...</p>
 {:else if !box}
 	<div class="error-banner">{errorMsg || 'Box not found.'}</div>
-	<p><a class="btn" href="/">Back to Inventory</a></p>
+	<p><a class="btn" href="/">Back to Boxes</a></p>
 {:else}
 	<div class="row" style="margin-bottom:1rem;">
 		<a class="btn btn-sm" href="/">← Boxes</a>
@@ -177,16 +225,12 @@
 
 	<div class="grid-2" style="align-items:start;">
 		<form class="card" onsubmit={saveBox}>
-			<h2 style="margin:0 0 .75rem; font-size:1.05rem;">Box Details & Location</h2>
+			<h2 style="margin:0 0 .75rem; font-size:1.05rem;">Box Details &amp; Location</h2>
 			<div class="stack">
-				<div>
-					<label class="label" for="bd-title">Title</label>
-					<input id="bd-title" class="input" bind:value={editTitle} placeholder="Kitchen linens & appliances" />
-				</div>
 				<div class="grid-2">
 					<div>
-						<label class="label" for="bd-room">Room / Category</label>
-						<input id="bd-room" class="input" bind:value={editRoom} />
+						<label class="label" for="bd-num">Box Number</label>
+						<input id="bd-num" class="input" type="number" min="1" bind:value={editBoxNumber} />
 					</div>
 					<div>
 						<label class="label" for="bd-status">Status</label>
@@ -198,6 +242,14 @@
 							<option value="unpacked">Unpacked</option>
 						</select>
 					</div>
+				</div>
+				<div>
+					<label class="label" for="bd-title">Title</label>
+					<input id="bd-title" class="input" bind:value={editTitle} placeholder="Kitchen linens & appliances" />
+				</div>
+				<div>
+					<label class="label" for="bd-room">Room / Category</label>
+					<input id="bd-room" class="input" bind:value={editRoom} />
 				</div>
 				<div>
 					<label class="label" for="bd-loc">Storage Location</label>
@@ -236,21 +288,46 @@
 
 		<div class="stack">
 			<div class="card">
-				<h2 style="margin:0 0 .7rem; font-size:1.05rem;">QR Code & Box Link</h2>
-				<div class="row" style="align-items:center;">
-					{#if shareUrl}
-						<div style="border:1px solid var(--border); padding:.4rem; border-radius:10px; background:#fff;">
-							<QrSvg value={shareUrl} size={116} />
-						</div>
-					{/if}
-					<div class="stack" style="flex:1; min-width:160px;">
-						<div class="muted" style="font-size:.82rem; word-break:break-all;">{shareUrl}</div>
-						<button class="btn btn-sm" type="button" onclick={handleCopyUrl}>Copy Box Link</button>
-						<a class="btn btn-primary btn-sm" href="/labels?box={box.box_number ?? box.short_code}">
-							Print Avery Label
-						</a>
-					</div>
-				</div>
+				<h2 style="margin:0 0 .65rem; font-size:1.05rem;">Items in Box ({box.items.length})</h2>
+				<form onsubmit={addItem} class="row" style="margin-bottom:.75rem;">
+					<input class="input" style="flex:2; min-width:140px;" bind:value={itemName} placeholder="Add item (e.g. Green tablecloth)" required />
+					<input class="input" style="flex:1; min-width:100px;" bind:value={itemColor} placeholder="Color / details" />
+					<input class="input" style="width:68px;" type="number" min="1" bind:value={itemQty} />
+					<button class="btn btn-primary btn-sm" type="submit" disabled={addingItem}>Add</button>
+				</form>
+
+				{#if box.items.length === 0}
+					<p class="muted" style="margin:0; font-size:.9rem;">No items listed yet.</p>
+				{:else}
+					<ul class="item-list">
+						{#each box.items as it (it.id)}
+							<li>
+								{#if editingItemId === it.id}
+									<form onsubmit={saveEditItem} class="row" style="width:100%;">
+										<input class="input" style="flex:2; padding:.38rem .55rem;" bind:value={editItemName} required />
+										<input class="input" style="flex:1; padding:.38rem .55rem;" bind:value={editItemColor} placeholder="Details" />
+										<input class="input" style="width:60px; padding:.38rem .45rem;" type="number" min="1" bind:value={editItemQty} />
+										<button class="btn btn-primary btn-sm" type="submit" disabled={savingItem}>Save</button>
+										<button class="btn btn-sm" type="button" onclick={() => (editingItemId = null)}>Cancel</button>
+									</form>
+								{:else}
+									<div>
+										<strong>{it.name}</strong>
+										{#if it.quantity > 1}<span class="badge">×{it.quantity}</span>{/if}
+										{#if it.source === 'ai'}<span class="badge badge-teal">AI</span>{/if}
+										{#if it.color_details}
+											<span class="muted" style="font-size:.85rem;"> · {it.color_details}</span>
+										{/if}
+									</div>
+									<div class="row" style="gap:.3rem; flex-shrink:0;">
+										<button class="btn btn-sm" type="button" onclick={() => startEditItem(it)}>Edit</button>
+										<button class="btn btn-sm btn-danger" type="button" onclick={() => removeItem(it.id)}>×</button>
+									</div>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				{/if}
 			</div>
 
 			{#if box.spotted_in_location_photos.length > 0}
@@ -277,40 +354,28 @@
 			{/if}
 
 			<div class="card">
-				<h2 style="margin:0 0 .65rem; font-size:1.05rem;">Items in Box ({box.items.length})</h2>
-				<form onsubmit={addItem} class="row" style="margin-bottom:.75rem;">
-					<input class="input" style="flex:2; min-width:140px;" bind:value={itemName} placeholder="Add item (e.g. Green tablecloth)" required />
-					<input class="input" style="flex:1; min-width:100px;" bind:value={itemColor} placeholder="Color / details" />
-					<input class="input" style="width:68px;" type="number" min="1" bind:value={itemQty} />
-					<button class="btn btn-primary btn-sm" type="submit" disabled={addingItem}>Add</button>
-				</form>
-
-				{#if box.items.length === 0}
-					<p class="muted" style="margin:0; font-size:.9rem;">No items listed yet.</p>
-				{:else}
-					<ul class="item-list">
-						{#each box.items as it (it.id)}
-							<li>
-								<div>
-									<strong>{it.name}</strong>
-									{#if it.quantity > 1}<span class="badge">×{it.quantity}</span>{/if}
-									{#if it.source === 'ai'}<span class="badge badge-teal">AI</span>{/if}
-									{#if it.color_details}
-										<span class="muted" style="font-size:.85rem;"> · {it.color_details}</span>
-									{/if}
-								</div>
-								<button class="btn btn-sm" type="button" onclick={() => removeItem(it.id)}>×</button>
-							</li>
-						{/each}
-					</ul>
-				{/if}
+				<h2 style="margin:0 0 .7rem; font-size:1.05rem;">QR Code &amp; Box Link</h2>
+				<div class="row" style="align-items:center;">
+					{#if shareUrl}
+						<div style="border:1px solid var(--border); padding:.4rem; border-radius:10px; background:#fff;">
+							<QrSvg value={shareUrl} size={110} />
+						</div>
+					{/if}
+					<div class="stack" style="flex:1; min-width:160px;">
+						<div class="muted" style="font-size:.82rem; word-break:break-all;">{shareUrl}</div>
+						<button class="btn btn-sm" type="button" onclick={handleCopyUrl}>Copy Box Link</button>
+						<a class="btn btn-primary btn-sm" href="/labels?box={box.box_number ?? box.short_code}">
+							Print Avery Label
+						</a>
+					</div>
+				</div>
 			</div>
 		</div>
 	</div>
 
 	<div class="card" style="margin-top:1rem;">
 		<div class="row" style="margin-bottom:.75rem;">
-			<h2 style="margin:0; font-size:1.05rem;">Photos & Walkthrough Videos ({box.media.length})</h2>
+			<h2 style="margin:0; font-size:1.05rem;">Photos &amp; Walkthrough Videos ({box.media.length})</h2>
 			<div class="spacer"></div>
 			<button class="btn btn-amber btn-sm" type="button" onclick={() => (snapOpen = true)}>
 				+ Add Photo / Video

@@ -36,16 +36,28 @@ from moving.db import Database
 from moving.media.processor import build_contact_sheet
 from moving.media.storage import MediaStorage
 
-MCP_INSTRUCTIONS = (
-    "Moving Management tracks household moving boxes, storage-unit locations, box items, "
-    "photos/videos (including video keyframes), and non-box dispositions (donated, sold, trashed, loose). "
-    "To find an item that might not be listed in text descriptions (e.g. 'green tablecloth'), "
-    "first run search_inventory, then use list_media + get_contact_sheet to visually scan up to 9 "
-    "box photos or video keyframes at once, and call get_photo to inspect promising matches up close. "
-    "For wide storage-unit overview photos showing giant box numbers, call tag_boxes_in_location_photo "
-    "so each box automatically records its shelf/stack location and links to the overview photo. "
-    "To upload a raw photo or video file, call create_upload_ticket to get a short-lived one-time PUT URL."
-)
+MCP_INSTRUCTIONS = """Moving Management (Boxes) is the central household database for moving boxes, storage locations, box contents, photos/videos, and donated/sold items. Users rarely type data into the web UI; instead, they write or stick giant box numbers on boxes, capture photos/walkthrough videos (often via Google Photos), and rely on Gemini or Antigravity to ingest, organize, and search them via MCP.
+
+=== WORKFLOW 1: INGESTING NEW BOX PHOTOS, VIDEOS & DONATIONS ===
+1. Check get_ingest_watermark("google_photos_moving") to see where the last review stopped.
+2. Review new moving-related photos and narrated walkthrough videos:
+   - BOX PHOTOS / VIDEOS: Read the giant box number (handwritten or printed) or spoken box number. Call upsert_box(...) to create/update the box, and add_box_items(..., source="ai") with every visible or mentioned item (include color_details and category).
+   - STORAGE UNIT OVERVIEW PHOTOS: Attach with scope="location" and location_name=...; read all visible giant box numbers in the stack and call tag_boxes_in_location_photo(media_id, tags=[{box_number, position_hint}]) so each box automatically records its shelf/stack spot (e.g. "bottom-left, under Box 19") and links to the overview photo.
+   - DONATED / SOLD / LOOSE PILES: Call record_disposition(...) or update_disposition(...) for existing snapped photos in list_dispositions().
+3. SAVING MEDIA & RICH VISUAL NOTES:
+   - Always include a verbatim spoken transcript (for videos) and rich visual_notes describing EVERY visible object, color, fabric, and background item (even items not explicitly named) so future searches like "green tablecloth" succeed.
+   - If your client can HTTP-upload raw files (e.g. Antigravity), call create_upload_ticket(...) and PUT the photo/video bytes to the returned single-use upload_url (the server auto-generates thumbnails and extracts video keyframes).
+   - If your client cannot push raw binary bytes (e.g. Gemini), call attach_media_record(external_source="google_photos", external_id=..., external_url=..., transcript=..., visual_notes=...) so the metadata, transcript, visual index, and Google Photos link are saved.
+4. GOOGLE PHOTOS CLEANUP (IMPORTANT):
+   - Once a moving photo or video has been processed and recorded in Boxes, add it to the dedicated Moving album in Google Photos AND archive it from the main Google Photos feed/timeline so box pictures and videos do not clutter the family's main Google Photos UI.
+5. Call set_ingest_watermark("google_photos_moving", cursor_value=...) when done.
+
+=== WORKFLOW 2: FINDING ITEMS ("Where did we pack X?") ===
+1. Start with search_inventory(query) (fuzzy searches boxes, items, transcripts, visual_notes, locations, and donated/sold records). Also check list_dispositions() in case the item was donated or sold.
+2. If not listed in text (e.g. "green tablecloth"), call list_media(...) and get_contact_sheet(media_ids=...) to visually scan up to 9 labeled box photos or video keyframes in one image, then call get_photo(media_id, keyframe_id?) to zoom in on likely matches.
+3. Reply with your best estimate, box number, storage location + position_hint, direct box_url, and the specific photo/video/timestamp where you spotted it. Offer to add the newly spotted item via add_box_items.
+
+Call get_workflow_guide() anytime to retrieve this full operating guide."""
 
 
 @dataclass(frozen=True)
@@ -103,6 +115,33 @@ def build_mcp_server() -> MCPServer:
     )
 
     # ---------------- READ & VISUAL DETECTIVE TOOLS ----------------
+
+    @server.tool()
+    def get_workflow_guide() -> dict[str, Any]:
+        """Return the complete Moving Management operating workflow for Gemini and Antigravity (ingestion, Google Photos album/archive cleanup, upload tickets, and visual search)."""
+        ctx = _ctx(write=False)
+        return {
+            "app_origin": ctx.settings.public_origin,
+            "instructions": MCP_INSTRUCTIONS,
+            "google_photos_cleanup": {
+                "add_to_album": True,
+                "archive_from_main_feed": True,
+                "reason": "Keep the household's main Google Photos timeline uncluttered by box photos and videos once ingested into Boxes.",
+            },
+            "ingestion_steps": [
+                "Read watermark via get_ingest_watermark('google_photos_moving').",
+                "For box photos/videos: read giant handwritten/printed box number or spoken number, call upsert_box + add_box_items(source='ai'), and save transcript + rich visual_notes via create_upload_ticket (HTTP PUT) or attach_media_record (external Google Photos ref).",
+                "For storage-unit overview photos: save with scope='location', then call tag_boxes_in_location_photo with all visible giant box numbers and stack position hints.",
+                "For donated/sold piles: call record_disposition or update_disposition on snapped photos.",
+                "Add processed moving photos/videos to the Moving album in Google Photos and archive them from the main Google Photos thread.",
+                "Advance watermark via set_ingest_watermark('google_photos_moving', ...).",
+            ],
+            "search_steps": [
+                "Call search_inventory(query) and check list_dispositions() for donated/sold matches.",
+                "If not explicitly listed in text, call list_media + get_contact_sheet (up to 9 labeled tiles) to visually scan box photos, storage walls, and video keyframes, then get_photo to zoom in.",
+                "Return box number, location/position_hint, box_url, and the specific photo/video/timestamp.",
+            ],
+        }
 
     @server.tool()
     def search_inventory(

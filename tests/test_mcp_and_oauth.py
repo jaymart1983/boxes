@@ -129,12 +129,21 @@ def test_oauth21_gemini_flow_and_refresh_rotation(authed_client: TestClient) -> 
     assert tools_resp.status_code == 200
     tool_names = {t["name"] for t in tools_resp.json()["result"]["tools"]}
     assert {
+        "get_workflow_guide",
         "search_inventory",
         "get_photo",
         "get_contact_sheet",
         "create_upload_ticket",
         "tag_boxes_in_location_photo",
+        "update_disposition",
     } <= tool_names
+
+    guide = _extract_tool_json(
+        _mcp_call(authed_client, access, "tools/call", {"name": "get_workflow_guide", "arguments": {}})
+    )
+    assert guide["google_photos_cleanup"]["add_to_album"] is True
+    assert guide["google_photos_cleanup"]["archive_from_main_feed"] is True
+    assert "archive" in guide["instructions"].lower()
 
     # Rotate refresh token; old refresh token can no longer be reused
     rot = authed_client.post(

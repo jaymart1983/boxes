@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
+	import { page } from '$app/stores';
 	import {
 		apiFetch,
 		formatBoxNumber,
@@ -9,6 +10,8 @@
 		type SearchResults,
 		type StorageLocation
 	} from '$lib/api';
+	import { parseScannedTarget } from '$lib/qr';
+	import QrScanModal from '$lib/components/QrScanModal.svelte';
 
 	let boxes = $state<BoxSummary[]>([]);
 	let locations = $state<StorageLocation[]>([]);
@@ -21,8 +24,9 @@
 	let searchResults = $state<SearchResults | null>(null);
 	let searching = $state(false);
 	let searchTimer: ReturnType<typeof setTimeout> | null = null;
+	let scanOpen = $state(false);
 
-	// New box form
+	// Optional manual box form (secondary since Gemini/Antigravity creates most boxes)
 	let showCreate = $state(false);
 	let newNum = $state('');
 	let newTitle = $state('');
@@ -83,7 +87,20 @@
 			} finally {
 				searching = false;
 			}
-		}, 200);
+		}, 180);
+	}
+
+	let directJumpTarget = $derived.by(() => {
+		const q = query.trim();
+		if (!/^(?:BOX[-#\s]*)?\d+$/i.test(q)) return null;
+		return parseScannedTarget(q);
+	});
+
+	function handleSearchSubmit(e: Event) {
+		e.preventDefault();
+		if (directJumpTarget) {
+			goto(directJumpTarget);
+		}
 	}
 
 	async function createBox(e: Event) {
@@ -114,20 +131,28 @@
 		}
 	}
 
-	onMount(loadBoxes);
+	onMount(() => {
+		loadBoxes();
+		if ($page.url.searchParams.get('scan') === '1') {
+			scanOpen = true;
+		}
+	});
 </script>
 
-<div class="row" style="margin-bottom:1rem;">
+<div class="row" style="margin-bottom:.85rem;">
 	<div>
-		<h1 style="margin:0; font-size:1.5rem;">Inventory</h1>
-		<p class="muted" style="margin:.15rem 0 0; font-size:.9rem;">
-			Search box numbers, items, video transcripts, visual notes, or donated/sold records.
+		<h1 style="margin:0; font-size:1.5rem;">Boxes</h1>
+		<p class="muted" style="margin:.15rem 0 0; font-size:.88rem;">
+			Scan a QR code, jump to a box #, or search items indexed by Gemini &amp; Antigravity.
 		</p>
 	</div>
 	<div class="spacer"></div>
-	<a class="btn btn-sm" href="/labels">Print Labels</a>
-	<button class="btn btn-primary btn-sm" type="button" onclick={() => (showCreate = !showCreate)}>
-		{showCreate ? 'Cancel' : '+ New Box'}
+	<button class="btn btn-primary" type="button" onclick={() => (scanOpen = true)}>
+		Scan QR Code
+	</button>
+	<a class="btn btn-sm" href="/labels">Labels</a>
+	<button class="btn btn-sm" type="button" onclick={() => (showCreate = !showCreate)}>
+		{showCreate ? 'Cancel' : '+ Add Box'}
 	</button>
 </div>
 
@@ -137,7 +162,7 @@
 
 {#if showCreate}
 	<form class="card" onsubmit={createBox} style="margin-bottom:1rem;">
-		<h2 style="margin:0 0 .75rem; font-size:1.1rem;">Create Box</h2>
+		<h2 style="margin:0 0 .75rem; font-size:1.08rem;">Add Box Manually</h2>
 		<div class="grid-2">
 			<div>
 				<label class="label" for="nb-num">Box Number (leave blank for next #)</label>
@@ -181,7 +206,7 @@
 	</form>
 {/if}
 
-<div class="card" style="margin-bottom:1rem;">
+<form class="card" onsubmit={handleSearchSubmit} style="margin-bottom:1rem;">
 	<div class="row">
 		<input
 			class="input"
@@ -189,11 +214,14 @@
 			type="search"
 			bind:value={query}
 			oninput={scheduleSearch}
-			placeholder='Search "green tablecloth", "42", "waffle", "donated"...'
+			placeholder='Type box # (e.g. 42) or search "green tablecloth", "waffle"...'
 		/>
+		{#if directJumpTarget}
+			<button class="btn btn-primary btn-sm" type="submit">Open Box #{query.trim().replace(/\D+/g, '')}</button>
+		{/if}
 		<select
 			class="select"
-			style="flex:1; min-width:140px;"
+			style="flex:1; min-width:130px;"
 			bind:value={statusFilter}
 			onchange={() => {
 				loadBoxes();
@@ -209,7 +237,7 @@
 		</select>
 		<select
 			class="select"
-			style="flex:1; min-width:150px;"
+			style="flex:1; min-width:140px;"
 			bind:value={locationFilter}
 			onchange={() => {
 				loadBoxes();
@@ -222,7 +250,7 @@
 			{/each}
 		</select>
 	</div>
-</div>
+</form>
 
 {#if query.trim()}
 	{#if searching}
@@ -312,11 +340,11 @@
 	<div class="card" style="text-align:center; padding:2rem 1rem;">
 		<h2 style="margin:0 0 .4rem;">No boxes yet</h2>
 		<p class="muted" style="margin:0 0 1rem;">
-			Create your first box, print a giant-number QR sheet, or snap a quick photo.
+			Write or print a box number, snap a photo/video for Gemini or Antigravity to index, or scan a QR label.
 		</p>
 		<div class="row" style="justify-content:center;">
-			<button class="btn btn-primary" type="button" onclick={() => (showCreate = true)}>+ New Box</button>
-			<a class="btn" href="/labels">Generate QR Labels</a>
+			<button class="btn btn-primary" type="button" onclick={() => (scanOpen = true)}>Scan QR Code</button>
+			<a class="btn" href="/labels">Print Avery Labels</a>
 		</div>
 	</div>
 {:else}
@@ -345,6 +373,8 @@
 		{/each}
 	</div>
 {/if}
+
+<QrScanModal bind:open={scanOpen} />
 
 <style>
 	.box-card {
