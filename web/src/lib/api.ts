@@ -152,6 +152,7 @@ export interface DispositionItem {
 	source?: string;
 	occurred_at: string;
 	thumb_url?: string | null;
+	media?: MediaAsset[];
 }
 
 export interface SearchResults {

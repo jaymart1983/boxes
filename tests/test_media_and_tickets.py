@@ -76,3 +76,27 @@ def test_photo_video_keyframes_and_location_wall_tagging(
     assert refreshed["position_hint"] == "Bottom left under Box 19"
     assert len(refreshed["spotted_in_location_photos"]) == 1
     assert refreshed["spotted_in_location_photos"][0]["media"]["id"] == wall_media_id
+
+
+def test_picture_driven_disposition_snap(authed_client: TestClient) -> None:
+    snap = authed_client.post(
+        "/api/dispositions/snap",
+        data={"disposition": "donated"},
+        files={"file": ("goodwill_pile.jpg", make_test_jpeg(color=(120, 60, 40)), "image/jpeg")},
+    )
+    assert snap.status_code == 201
+    disp = snap.json()["disposition"]
+    assert disp["disposition"] == "donated"
+    assert disp["name"] == "Donated items"
+    assert len(disp["media"]) == 1
+    media_id = disp["media"][0]["id"]
+
+    listed = authed_client.get("/api/dispositions?disposition=donated").json()["dispositions"]
+    assert len(listed) == 1
+    assert listed[0]["media"][0]["id"] == media_id
+    assert authed_client.get(listed[0]["thumb_url"]).status_code == 200
+
+    # Deleting the disposition cleans up its attached media
+    assert authed_client.delete(f"/api/dispositions/{disp['id']}").status_code == 200
+    assert authed_client.get(f"/api/media/{media_id}/thumb").status_code == 404
+

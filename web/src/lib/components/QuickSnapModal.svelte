@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { apiFetch, type StorageLocation } from '$lib/api';
 
+	type SnapTarget = 'box' | 'location' | 'inbox' | 'donated' | 'sold';
+
 	let {
 		open = $bindable(false),
 		defaultScope = 'inbox',
@@ -9,13 +11,13 @@
 		onUploaded
 	}: {
 		open: boolean;
-		defaultScope?: 'box' | 'location' | 'inbox';
+		defaultScope?: SnapTarget;
 		defaultBoxRef?: string;
 		defaultLocationId?: number | null;
 		onUploaded?: () => void;
 	} = $props();
 
-	let scope = $state<'box' | 'location' | 'inbox'>('inbox');
+	let scope = $state<SnapTarget>('inbox');
 	let boxRef = $state('');
 	let locationId = $state<string>('');
 	let caption = $state('');
@@ -55,12 +57,18 @@
 			for (let i = 0; i < files.length; i++) {
 				const fd = new FormData();
 				fd.append('file', files[i]);
-				fd.append('scope', scope);
-				if (scope === 'box' && boxRef.trim()) fd.append('box_ref', boxRef.trim());
-				if (scope === 'location' && locationId) fd.append('location_id', locationId);
-				if (caption.trim()) fd.append('caption', caption.trim());
-				if (visualNotes.trim()) fd.append('visual_notes', visualNotes.trim());
-				await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+				if (scope === 'donated' || scope === 'sold') {
+					fd.append('disposition', scope);
+					if (caption.trim()) fd.append('notes', caption.trim());
+					await apiFetch('/api/dispositions/snap', { method: 'POST', body: fd });
+				} else {
+					fd.append('scope', scope);
+					if (scope === 'box' && boxRef.trim()) fd.append('box_ref', boxRef.trim());
+					if (scope === 'location' && locationId) fd.append('location_id', locationId);
+					if (caption.trim()) fd.append('caption', caption.trim());
+					if (visualNotes.trim()) fd.append('visual_notes', visualNotes.trim());
+					await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+				}
 			}
 			okMsg = `Uploaded ${files.length} file${files.length > 1 ? 's' : ''}.`;
 			onUploaded?.();
@@ -117,7 +125,23 @@
 							class:btn-primary={scope === 'location'}
 							onclick={() => (scope = 'location')}
 						>
-							Storage Unit Wall
+							Storage Wall
+						</button>
+						<button
+							type="button"
+							class="btn btn-sm"
+							class:btn-primary={scope === 'donated'}
+							onclick={() => (scope = 'donated')}
+						>
+							Donated
+						</button>
+						<button
+							type="button"
+							class="btn btn-sm"
+							class:btn-primary={scope === 'sold'}
+							onclick={() => (scope = 'sold')}
+						>
+							Sold
 						</button>
 					</div>
 				</div>
@@ -179,25 +203,27 @@
 				</div>
 
 				<div>
-					<label class="label" for="qs-caption">Short Caption (optional)</label>
+					<label class="label" for="qs-caption">Optional Note</label>
 					<input
 						id="qs-caption"
 						class="input"
 						bind:value={caption}
-						placeholder="e.g. Back left wall after load-in"
+						placeholder="Leave blank if the photo speaks for itself"
 					/>
 				</div>
 
-				<div>
-					<label class="label" for="qs-notes">Quick Notes (optional)</label>
-					<textarea
-						id="qs-notes"
-						class="textarea"
-						rows="2"
-						bind:value={visualNotes}
-						placeholder="Anything notable not obvious in the shot..."
-					></textarea>
-				</div>
+				{#if scope !== 'donated' && scope !== 'sold'}
+					<div>
+						<label class="label" for="qs-notes">Quick Visual Notes (optional)</label>
+						<textarea
+							id="qs-notes"
+							class="textarea"
+							rows="2"
+							bind:value={visualNotes}
+							placeholder="Anything notable not obvious in the shot..."
+						></textarea>
+					</div>
+				{/if}
 
 				<button class="btn btn-primary" type="submit" disabled={uploading}>
 					{uploading ? 'Uploading & processing...' : 'Upload'}

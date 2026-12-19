@@ -287,6 +287,14 @@ def build_mcp_server() -> MCPServer:
                 "SELECT * FROM disposition_item ORDER BY occurred_at DESC LIMIT %s",
                 (max(1, min(limit, 300)),),
             )
+        ids = [int(r["id"]) for r in rows]
+        media_map: dict[int, list[int]] = {did: [] for did in ids}
+        if ids:
+            for m in ctx.db.fetch_all(
+                "SELECT id, disposition_id FROM media_asset WHERE disposition_id = ANY(%s) ORDER BY created_at DESC",
+                (ids,),
+            ):
+                media_map[int(m["disposition_id"])].append(int(m["id"]))
         paths = service.location_path_map(ctx.db)
         return {
             "dispositions": [
@@ -299,6 +307,7 @@ def build_mcp_server() -> MCPServer:
                     "location_path": paths.get(int(r["location_id"]), "") if r["location_id"] else "",
                     "notes": r["notes"],
                     "occurred_at": r["occurred_at"].isoformat(),
+                    "media_ids": media_map.get(int(r["id"]), []),
                 }
                 for r in rows
             ]
@@ -622,6 +631,43 @@ def build_mcp_server() -> MCPServer:
             "disposition": row["disposition"],
             "occurred_at": row["occurred_at"].isoformat(),
         }
+
+    @server.tool()
+    def update_disposition(
+        disposition_id: int,
+        name: str | None = None,
+        disposition: str | None = None,
+        color_details: str | None = None,
+        recipient_or_buyer: str | None = None,
+        notes: str | None = None,
+    ) -> dict[str, Any]:
+        """Update an existing picture-captured donated/sold/loose record after visually inspecting its photos."""
+        ctx = _ctx(write=True)
+        existing = ctx.db.fetch_one("SELECT * FROM disposition_item WHERE id = %s", (disposition_id,))
+        if not existing:
+            return {"error": f"Disposition {disposition_id} not found."}
+        if disposition is not None and disposition not in service.VALID_DISPOSITIONS:
+            return {"error": f"disposition must be one of {sorted(service.VALID_DISPOSITIONS)}"}
+        updated = ctx.db.fetch_one(
+            """
+            UPDATE disposition_item
+            SET name = %s, disposition = %s, color_details = %s,
+                recipient_or_buyer = %s, notes = %s, source = 'ai', updated_at = %s
+            WHERE id = %s
+            RETURNING id, name, disposition, color_details, recipient_or_buyer, notes
+            """,
+            (
+                name.strip() if name is not None else existing["name"],
+                disposition if disposition is not None else existing["disposition"],
+                color_details.strip() if color_details is not None else existing["color_details"],
+                recipient_or_buyer.strip() if recipient_or_buyer is not None else existing["recipient_or_buyer"],
+                notes.strip() if notes is not None else existing["notes"],
+                datetime.now(UTC),
+                disposition_id,
+            ),
+        )
+        assert updated is not None
+        return dict(updated)
 
     @server.tool()
     def tag_boxes_in_location_photo(
