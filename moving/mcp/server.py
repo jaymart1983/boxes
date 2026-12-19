@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from mcp.server.apps import Apps
 from mcp.server.mcpserver import MCPServer
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
@@ -33,6 +34,12 @@ from moving.auth import oauth_config as cfg
 from moving.auth.oauth_store import McpCaller, verify_bearer_token
 from moving.config import Settings
 from moving.db import Database
+from moving.mcp.apps_ui import (
+    BOX_CARD_URI,
+    SEARCH_BOARD_URI,
+    render_box_card_html,
+    render_search_results_html,
+)
 from moving.media.processor import build_contact_sheet
 from moving.media.storage import MediaStorage
 
@@ -107,11 +114,74 @@ def _transport_security(public_origin: str) -> TransportSecuritySettings:
 
 
 def build_mcp_server() -> MCPServer:
+    apps = Apps()
+    apps.add_html_resource(
+        BOX_CARD_URI,
+        render_box_card_html(),
+        name="moving_box_card",
+        title="Moving Box Inspector",
+        description="Interactive card showing a box's number, location, items, inline photo/keyframe viewer, and quick updates.",
+        prefers_border=True,
+    )
+    apps.add_html_resource(
+        SEARCH_BOARD_URI,
+        render_search_results_html(),
+        name="moving_search_results",
+        title="Moving Inventory Search Board",
+        description="Interactive search results across boxes, visual notes, transcripts, and donated/sold items with inline box inspection.",
+        prefers_border=True,
+    )
+
+    @apps.tool(
+        resource_uri=SEARCH_BOARD_URI,
+        meta={"ui/resourceUri": SEARCH_BOARD_URI},
+        structured_output=True,
+    )
+    def search_inventory(
+        query: str,
+        scope: str = "all",
+        location_id: int | None = None,
+        status: str | None = None,
+        limit: int = 25,
+    ) -> dict[str, Any]:
+        """Full-text & fuzzy search across box numbers, items, video transcripts, visual notes, locations, and donated/sold logs."""
+        ctx = _ctx(write=False)
+        res = service.unified_search(
+            ctx.db,
+            query,
+            scope=scope if scope in ("all", "boxes", "dispositions", "media") else "all",
+            location_id=location_id,
+            status_filter=status,
+            limit=max(1, min(limit, 100)),
+        )
+        for box in res.get("boxes", []):
+            ref = box.get("box_number") or box.get("short_code")
+            if ref is not None:
+                box["url"] = f"{ctx.settings.public_origin}/b/{ref}"
+        return res
+
+    @apps.tool(
+        resource_uri=BOX_CARD_URI,
+        meta={"ui/resourceUri": BOX_CARD_URI},
+        structured_output=True,
+    )
+    def get_box(box_ref: str) -> dict[str, Any]:
+        """Get full details for one box (by box number like '42', 'BOX-42', or tag short_code), including items, photos/videos, keyframes, and storage-unit wall photos."""
+        ctx = _ctx(write=False)
+        row = service.resolve_box_row(ctx.db, box_ref)
+        if not row:
+            return {"error": f"Box '{box_ref}' not found."}
+        detail = service.get_box_detail(ctx.db, int(row["id"]))
+        assert detail is not None
+        detail["url"] = f"{ctx.settings.public_origin}/b/{detail['box_number'] or detail['short_code']}"
+        return detail
+
     server = MCPServer(
         name="moving-management",
         title="Moving Management",
         instructions=MCP_INSTRUCTIONS,
         version=__version__,
+        extensions=[apps],
     )
 
     # ---------------- READ & VISUAL DETECTIVE TOOLS ----------------
@@ -123,6 +193,10 @@ def build_mcp_server() -> MCPServer:
         return {
             "app_origin": ctx.settings.public_origin,
             "instructions": MCP_INSTRUCTIONS,
+            "ui_apps": {
+                "search_inventory": SEARCH_BOARD_URI,
+                "get_box": BOX_CARD_URI,
+            },
             "google_photos_cleanup": {
                 "add_to_album": True,
                 "archive_from_main_feed": True,
@@ -142,25 +216,6 @@ def build_mcp_server() -> MCPServer:
                 "Return box number, location/position_hint, box_url, and the specific photo/video/timestamp.",
             ],
         }
-
-    @server.tool()
-    def search_inventory(
-        query: str,
-        scope: str = "all",
-        location_id: int | None = None,
-        status: str | None = None,
-        limit: int = 25,
-    ) -> dict[str, Any]:
-        """Full-text & fuzzy search across box numbers, items, video transcripts, visual notes, locations, and donated/sold logs."""
-        ctx = _ctx(write=False)
-        return service.unified_search(
-            ctx.db,
-            query,
-            scope=scope if scope in ("all", "boxes", "dispositions", "media") else "all",
-            location_id=location_id,
-            status_filter=status,
-            limit=max(1, min(limit, 100)),
-        )
 
     @server.tool()
     def list_boxes(
@@ -215,18 +270,6 @@ def build_mcp_server() -> MCPServer:
                 for r in rows
             ]
         }
-
-    @server.tool()
-    def get_box(box_ref: str) -> dict[str, Any]:
-        """Get full details for one box (by box number like '42', 'BOX-42', or tag short_code), including items, photos/videos, keyframes, and storage-unit wall photos."""
-        ctx = _ctx(write=False)
-        row = service.resolve_box_row(ctx.db, box_ref)
-        if not row:
-            return {"error": f"Box '{box_ref}' not found."}
-        detail = service.get_box_detail(ctx.db, int(row["id"]))
-        assert detail is not None
-        detail["url"] = f"{ctx.settings.public_origin}/b/{detail['box_number'] or detail['short_code']}"
-        return detail
 
     @server.tool()
     def list_locations() -> dict[str, Any]:

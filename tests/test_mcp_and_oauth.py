@@ -427,3 +427,105 @@ def test_one_click_dcr_creates_keys_on_approve(authed_client: TestClient) -> Non
     assert rev.status_code == 200
     assert _mcp_call(authed_client, access, "tools/list").status_code == 401
 
+
+def test_mcp_apps_ui_resources_and_structured_outputs(authed_client: TestClient) -> None:
+    pat = authed_client.post(
+        "/api/settings/tokens",
+        json={"name": "Apps Test PAT", "scopes": ["moving:read", "moving:write"]},
+    ).json()["token"]
+
+    # 1. initialize advertises io.modelcontextprotocol/ui extension capability
+    init_resp = _mcp_call(
+        authed_client,
+        pat,
+        "initialize",
+        {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {
+                "extensions": {
+                    "io.modelcontextprotocol/ui": {"mimeTypes": ["text/html;profile=mcp-app"]},
+                }
+            },
+            "clientInfo": {"name": "test-host", "version": "1.0.0"},
+        },
+    )
+    assert init_resp.status_code == 200
+    caps = init_resp.json()["result"]["capabilities"]
+    assert "io.modelcontextprotocol/ui" in caps.get("extensions", {})
+
+    # 2. tools/list binds get_box and search_inventory to their ui:// resources
+    tools = {
+        t["name"]: t
+        for t in _mcp_call(authed_client, pat, "tools/list").json()["result"]["tools"]
+    }
+    assert tools["get_box"]["_meta"]["ui"]["resourceUri"] == "ui://moving/box-card.html"
+    assert tools["get_box"]["_meta"]["ui/resourceUri"] == "ui://moving/box-card.html"
+    assert tools["search_inventory"]["_meta"]["ui"]["resourceUri"] == "ui://moving/search-results.html"
+    assert tools["search_inventory"]["_meta"]["ui/resourceUri"] == "ui://moving/search-results.html"
+
+    # 3. resources/list exposes both ui:// HTML apps with MCP Apps MIME type
+    res_list = _mcp_call(authed_client, pat, "resources/list").json()["result"]["resources"]
+    by_uri = {r["uri"]: r for r in res_list}
+    for uri in ("ui://moving/box-card.html", "ui://moving/search-results.html"):
+        assert uri in by_uri
+        assert by_uri[uri]["mimeType"] == "text/html;profile=mcp-app"
+        assert by_uri[uri]["_meta"]["ui"]["prefersBorder"] is True
+
+        # 4. resources/read returns self-contained HTML5 implementing the MCP Apps postMessage bridge
+        read_resp = _mcp_call(authed_client, pat, "resources/read", {"uri": uri})
+        assert read_resp.status_code == 200
+        contents = read_resp.json()["result"]["contents"]
+        assert len(contents) == 1
+        assert contents[0]["mimeType"] == "text/html;profile=mcp-app"
+        html = contents[0]["text"]
+        assert html.startswith("<!doctype html>")
+        assert "ui/initialize" in html
+        assert "ui/notifications/initialized" in html
+        assert "ui/notifications/tool-result" in html
+        assert "tools/call" in html
+        # No raw HTML injection sinks inside the MCP App views
+        assert "innerHTML" not in html
+        assert "outerHTML" not in html
+        assert "insertAdjacentHTML" not in html
+
+    # 5. Calling get_box and search_inventory returns both text content and structuredContent
+    _mcp_call(
+        authed_client,
+        pat,
+        "tools/call",
+        {
+            "name": "upsert_box",
+            "arguments": {"box_number": 77, "title": "Camping Gear", "category_room": "Garage"},
+        },
+    )
+    _mcp_call(
+        authed_client,
+        pat,
+        "tools/call",
+        {
+            "name": "add_box_items",
+            "arguments": {"box_ref": "77", "items": [{"name": "Camp stove", "color_details": "Green"}]},
+        },
+    )
+
+    box_res = _mcp_call(
+        authed_client,
+        pat,
+        "tools/call",
+        {"name": "get_box", "arguments": {"box_ref": "77"}},
+    ).json()["result"]
+    assert box_res["structuredContent"]["box_number"] == 77
+    assert box_res["structuredContent"]["url"].endswith("/b/77")
+    assert json.loads(box_res["content"][0]["text"])["box_number"] == 77
+
+    search_res = _mcp_call(
+        authed_client,
+        pat,
+        "tools/call",
+        {"name": "search_inventory", "arguments": {"query": "Camp stove"}},
+    ).json()["result"]
+    assert search_res["structuredContent"]["boxes"][0]["box_number"] == 77
+    assert search_res["structuredContent"]["boxes"][0]["url"].endswith("/b/77")
+    assert json.loads(search_res["content"][0]["text"])["boxes"][0]["box_number"] == 77
+
+
