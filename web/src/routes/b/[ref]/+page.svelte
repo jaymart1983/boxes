@@ -4,7 +4,6 @@
 	import { goto } from '$app/navigation';
 	import { apiFetch, formatBoxNumber, type BoxDetail, type StorageLocation } from '$lib/api';
 	import { boxShareUrl } from '$lib/qr';
-	import { isWebNfcSupported, writeNfcUrl } from '$lib/nfc';
 	import QrSvg from '$lib/components/QrSvg.svelte';
 	import QuickSnapModal from '$lib/components/QuickSnapModal.svelte';
 
@@ -33,8 +32,6 @@
 	let addingItem = $state(false);
 
 	let snapOpen = $state(false);
-	let nfcSupported = $state(false);
-	let nfcBusy = $state(false);
 
 	async function loadBox() {
 		loading = true;
@@ -150,28 +147,10 @@
 	async function handleCopyUrl() {
 		if (!shareUrl) return;
 		await navigator.clipboard.writeText(shareUrl);
-		okMsg = 'Tag URL copied (ready to paste into iOS NFC Tools or share).';
+		okMsg = 'Box link copied.';
 	}
 
-	async function handleWriteNfc() {
-		if (!shareUrl) return;
-		nfcBusy = true;
-		errorMsg = '';
-		okMsg = '';
-		try {
-			await writeNfcUrl(shareUrl);
-			okMsg = 'NFC tag written! Tap your phone anytime to jump straight to this box.';
-		} catch (err) {
-			errorMsg = err instanceof Error ? err.message : 'NFC write failed.';
-		} finally {
-			nfcBusy = false;
-		}
-	}
-
-	onMount(() => {
-		nfcSupported = isWebNfcSupported();
-		loadBox();
-	});
+	onMount(loadBox);
 </script>
 
 {#if loading}
@@ -190,7 +169,7 @@
 		<button class="btn btn-amber btn-sm" type="button" onclick={() => (snapOpen = true)}>
 			+ Photo / Video
 		</button>
-		<a class="btn btn-sm" href="/labels?box={box.box_number ?? box.short_code}">Print Sign</a>
+		<a class="btn btn-sm" href="/labels?box={box.box_number ?? box.short_code}">Print Label</a>
 	</div>
 
 	{#if errorMsg}<div class="error-banner" style="margin-bottom:.85rem;">{errorMsg}</div>{/if}
@@ -257,7 +236,7 @@
 
 		<div class="stack">
 			<div class="card">
-				<h2 style="margin:0 0 .7rem; font-size:1.05rem;">QR Code & NFC Tag</h2>
+				<h2 style="margin:0 0 .7rem; font-size:1.05rem;">QR Code & Box Link</h2>
 				<div class="row" style="align-items:center;">
 					{#if shareUrl}
 						<div style="border:1px solid var(--border); padding:.4rem; border-radius:10px; background:#fff;">
@@ -266,14 +245,10 @@
 					{/if}
 					<div class="stack" style="flex:1; min-width:160px;">
 						<div class="muted" style="font-size:.82rem; word-break:break-all;">{shareUrl}</div>
-						{#if nfcSupported}
-							<button class="btn btn-primary btn-sm" type="button" disabled={nfcBusy} onclick={handleWriteNfc}>
-								{nfcBusy ? 'Hold phone near NFC sticker...' : 'Write to NFC Sticker'}
-							</button>
-						{/if}
-						<button class="btn btn-sm" type="button" onclick={handleCopyUrl}>
-							Copy Tag URL (iOS NFC Tools)
-						</button>
+						<button class="btn btn-sm" type="button" onclick={handleCopyUrl}>Copy Box Link</button>
+						<a class="btn btn-primary btn-sm" href="/labels?box={box.box_number ?? box.short_code}">
+							Print Avery Label
+						</a>
 					</div>
 				</div>
 			</div>

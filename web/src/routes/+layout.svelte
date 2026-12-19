@@ -63,7 +63,7 @@
 			<div class="brand-mark">BOXES</div>
 			<h1 style="margin:.75rem 0 .35rem; font-size:1.5rem;">{auth?.app_name ?? 'Moving Manager'}</h1>
 			<p class="muted" style="margin:0 0 1.25rem; line-height:1.45;">
-				Private household inventory for moving boxes, storage locations, QR/NFC tags, and AI visual search.
+				Private household inventory for moving boxes, storage locations, QR labels, and AI visual search.
 			</p>
 
 			{#if auth?.google_enabled}

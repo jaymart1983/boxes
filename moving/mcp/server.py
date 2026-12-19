@@ -211,6 +211,14 @@ def build_mcp_server() -> MCPServer:
                     "parent_id": r["parent_id"],
                     "path": paths.get(int(r["id"]), r["name"]),
                     "description": r["description"],
+                    "address": r.get("address", ""),
+                    "phone": r.get("phone", ""),
+                    "unit_number": r.get("unit_number", ""),
+                    "gate_code": r.get("gate_code", ""),
+                    "hours": r.get("hours", ""),
+                    "website": r.get("website", ""),
+                    "latitude": r.get("latitude"),
+                    "longitude": r.get("longitude"),
                     "box_count": int(r["box_count"]),
                     "photo_count": int(r["photo_count"]),
                 }
@@ -220,7 +228,7 @@ def build_mcp_server() -> MCPServer:
 
     @server.tool()
     def get_location(location_id: int) -> dict[str, Any]:
-        """Get a storage location, boxes placed there, and wide storage-unit overview photos with spotted box tags."""
+        """Get a storage location (including address, phone, unit number, gate code, hours), boxes placed there, and wide storage-unit overview photos."""
         ctx = _ctx(write=False)
         loc = ctx.db.fetch_one("SELECT * FROM storage_location WHERE id = %s", (location_id,))
         if not loc:
@@ -253,6 +261,14 @@ def build_mcp_server() -> MCPServer:
             "name": loc["name"],
             "path": paths.get(int(loc["id"]), loc["name"]),
             "description": loc["description"],
+            "address": loc.get("address", ""),
+            "phone": loc.get("phone", ""),
+            "unit_number": loc.get("unit_number", ""),
+            "gate_code": loc.get("gate_code", ""),
+            "hours": loc.get("hours", ""),
+            "website": loc.get("website", ""),
+            "latitude": loc.get("latitude"),
+            "longitude": loc.get("longitude"),
             "boxes": [dict(b) for b in boxes],
             "overview_photos": photos,
         }

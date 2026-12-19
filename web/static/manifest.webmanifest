@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Moving Manager",
   "short_name": "Boxes",
-  "description": "Track moving boxes, storage locations, QR/NFC tags, photos, and videos.",
+  "description": "Track moving boxes, storage locations, QR labels, photos, and videos.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

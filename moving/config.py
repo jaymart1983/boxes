@@ -36,6 +36,7 @@ class Settings:
     app_short_name: str
     dev_login_enabled: bool
     max_upload_bytes: int
+    google_places_api_key: str = ""
 
     @property
     def is_https(self) -> bool:
@@ -105,4 +106,5 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         app_short_name=(src.get("APP_SHORT_NAME") or "Boxes").strip(),
         dev_login_enabled=dev_login,
         max_upload_bytes=max_upload_mb * 1024 * 1024,
+        google_places_api_key=(src.get("GOOGLE_PLACES_API_KEY") or "").strip(),
     )

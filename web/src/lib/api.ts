@@ -22,8 +22,30 @@ export interface StorageLocation {
 	path: string;
 	description: string;
 	sort_order: number;
+	address: string;
+	phone: string;
+	unit_number: string;
+	gate_code: string;
+	hours: string;
+	website: string;
+	latitude: number | null;
+	longitude: number | null;
+	place_id: string;
 	box_count: number;
 	photo_count: number;
+}
+
+export interface PlaceMatch {
+	place_id: string;
+	name: string;
+	address: string;
+	phone: string;
+	website: string;
+	hours: string;
+	latitude: number;
+	longitude: number;
+	distance_miles: number | null;
+	source: string;
 }
 
 export interface Keyframe {

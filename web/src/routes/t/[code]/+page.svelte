@@ -72,7 +72,7 @@
 			{notFound ? 'Register New Tag Sticker' : 'Claim Pre-Printed Sticker'}
 		</h1>
 		<p class="muted" style="margin:0 0 1rem; font-size:.9rem;">
-			Assign this QR / NFC sticker to a box number to start packing.
+			Assign this QR sticker to a box number to start packing.
 		</p>
 
 		{#if errorMsg}<div class="error-banner" style="margin-bottom:.75rem;">{errorMsg}</div>{/if}

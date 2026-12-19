@@ -1,9 +1,8 @@
 <script lang="ts">
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import jsQR from 'jsqr';
 	import { parseScannedTarget } from '$lib/qr';
-	import { isWebNfcSupported, startNfcScan } from '$lib/nfc';
 
 	let videoEl = $state<HTMLVideoElement | null>(null);
 	let canvasEl = $state<HTMLCanvasElement | null>(null);
@@ -14,11 +13,6 @@
 	let cameraError = $state('');
 	let manualInput = $state('');
 	let lastRaw = $state('');
-
-	let nfcSupported = $state(false);
-	let nfcActive = $state(false);
-	let nfcMsg = $state('');
-	let nfcAbort: AbortController | null = null;
 
 	function stopCamera() {
 		if (rafId) cancelAnimationFrame(rafId);
@@ -74,52 +68,18 @@
 		rafId = requestAnimationFrame(tickScan);
 	}
 
-	async function toggleNfc() {
-		if (nfcActive) {
-			nfcAbort?.abort();
-			nfcActive = false;
-			nfcMsg = '';
-			return;
-		}
-		nfcAbort = new AbortController();
-		nfcActive = true;
-		nfcMsg = 'Hold the back of your Android phone against an NFC sticker...';
-		try {
-			await startNfcScan((raw) => {
-				const target = parseScannedTarget(raw);
-				if (target) {
-					nfcAbort?.abort();
-					nfcActive = false;
-					goto(target);
-				} else {
-					nfcMsg = `Scanned NFC payload: ${raw}`;
-				}
-			}, nfcAbort.signal);
-		} catch (err) {
-			nfcMsg = err instanceof Error ? err.message : 'Could not start NFC scan.';
-			nfcActive = false;
-		}
-	}
-
 	function jumpManual(e: Event) {
 		e.preventDefault();
 		const target = parseScannedTarget(manualInput);
 		if (target) goto(target);
 	}
 
-	onMount(() => {
-		nfcSupported = isWebNfcSupported();
-	});
-
-	onDestroy(() => {
-		stopCamera();
-		nfcAbort?.abort();
-	});
+	onDestroy(stopCamera);
 </script>
 
-<h1 style="margin:0 0 .35rem; font-size:1.45rem;">Scan Box QR or NFC</h1>
+<h1 style="margin:0 0 .35rem; font-size:1.45rem;">Scan Box QR Code</h1>
 <p class="muted" style="margin:0 0 1rem; font-size:.9rem;">
-	Works with your phone camera (iOS & Android) even across domain changes. iPhone users can also tap NFC stickers natively from anywhere.
+	Point your camera at any box QR sticker (works on both iPhone and Android—or scan directly from your phone's built-in camera app).
 </p>
 
 <div class="grid-2" style="align-items:start;">
@@ -153,35 +113,22 @@
 		{/if}
 	</div>
 
-	<div style="display:flex; flex-direction:column; gap:.85rem;">
-		<form class="card" onsubmit={jumpManual}>
-			<h2 style="margin:0 0 .6rem; font-size:1.05rem;">Quick Jump by Box #</h2>
-			<div class="row">
-				<input
-					class="input"
-					style="flex:1; font-size:1.15rem; font-weight:700;"
-					bind:value={manualInput}
-					placeholder="42 or TAG code"
-					inputmode="text"
-				/>
-				<button class="btn btn-primary" type="submit">Go</button>
-			</div>
-		</form>
-
-		<div class="card">
-			<h2 style="margin:0 0 .5rem; font-size:1.05rem;">NFC Tap</h2>
-			{#if nfcSupported}
-				<button class="btn btn-primary" type="button" onclick={toggleNfc}>
-					{nfcActive ? 'Stop NFC Scan' : 'Start Android NFC Scan'}
-				</button>
-				{#if nfcMsg}<p class="muted" style="margin:.6rem 0 0; font-size:.88rem;">{nfcMsg}</p>{/if}
-			{:else}
-				<p class="muted" style="margin:0; font-size:.9rem; line-height:1.45;">
-					On iPhone, you don't need an in-app NFC button—just tap the top of your phone to any box's NFC sticker and tap the iOS notification banner to open the box directly.
-				</p>
-			{/if}
+	<form class="card" onsubmit={jumpManual}>
+		<h2 style="margin:0 0 .6rem; font-size:1.05rem;">Quick Jump by Box #</h2>
+		<p class="muted" style="margin:0 0 .75rem; font-size:.88rem;">
+			Type a box number or short tag code to open its contents immediately.
+		</p>
+		<div class="row">
+			<input
+				class="input"
+				style="flex:1; font-size:1.25rem; font-weight:800;"
+				bind:value={manualInput}
+				placeholder="e.g. 42"
+				inputmode="text"
+			/>
+			<button class="btn btn-primary" type="submit">Go</button>
 		</div>
-	</div>
+	</form>
 </div>
 
 <style>

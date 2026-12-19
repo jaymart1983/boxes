@@ -76,3 +76,67 @@ def test_locations_boxes_items_dispositions_and_fuzzy_search(authed_client: Test
     assert claimed.status_code == 200
     assert claimed.json()["box_number"] == 99
     assert claimed.json()["status"] == "packing"
+
+
+def test_storage_facility_metadata_and_place_search(authed_client: TestClient, monkeypatch) -> None:
+    # Verify security headers permit same-origin geolocation & OSM tiles
+    hz = authed_client.get("/healthz")
+    assert "geolocation=(self)" in hz.headers["permissions-policy"]
+    assert "tile.openstreetmap.org" in hz.headers["content-security-policy"]
+
+    # Create facility with full contact/location metadata
+    created = authed_client.post(
+        "/api/locations",
+        json={
+            "name": "Public Storage",
+            "address": "12249 116th Ave NE, Kirkland, WA 98034",
+            "phone": "+1 425-555-0199",
+            "unit_number": "Unit 214",
+            "gate_code": "#4829*",
+            "hours": "Daily 6am-9pm",
+            "website": "https://example.com/storage",
+            "latitude": 47.70817,
+            "longitude": -122.17669,
+            "place_id": "osm:node:12345",
+        },
+    )
+    assert created.status_code == 201
+    loc = created.json()
+    assert loc["phone"] == "+1 425-555-0199"
+    assert loc["unit_number"] == "Unit 214"
+    assert loc["gate_code"] == "#4829*"
+    assert loc["latitude"] == 47.70817
+
+    detail = authed_client.get(f"/api/locations/{loc['id']}").json()
+    assert detail["address"] == "12249 116th Ave NE, Kirkland, WA 98034"
+    assert detail["hours"] == "Daily 6am-9pm"
+
+    # Mock place lookup and confirm endpoint returns sorted nearby results
+    async def fake_search(q: str, *, lat=None, lon=None, limit=8, google_places_api_key=""):
+        assert q == "Public Storage"
+        assert lat == 47.70 and lon == -122.18
+        return [
+            {
+                "place_id": "osm:way:1",
+                "name": "Public Storage",
+                "address": "12249 116th Ave NE, Kirkland, WA 98034",
+                "phone": "+1 425-555-0199",
+                "website": "https://example.com/storage",
+                "hours": "Mo-Su 06:00-21:00",
+                "latitude": 47.70817,
+                "longitude": -122.17669,
+                "distance_miles": 0.59,
+                "source": "openstreetmap",
+            }
+        ]
+
+    from moving.api import places
+
+    monkeypatch.setattr(places, "search_nearby_places", fake_search)
+    res = authed_client.get("/api/locations/place-search?q=Public+Storage&lat=47.70&lon=-122.18")
+    assert res.status_code == 200
+    body = res.json()
+    assert len(body["results"]) == 1
+    assert body["results"][0]["distance_miles"] == 0.59
+    assert body["results"][0]["phone"] == "+1 425-555-0199"
+
