@@ -140,3 +140,7 @@ def test_storage_facility_metadata_and_place_search(authed_client: TestClient, m
     assert body["results"][0]["distance_miles"] == 0.59
     assert body["results"][0]["phone"] == "+1 425-555-0199"
 
+    # Delete facility cleanly
+    assert authed_client.delete(f"/api/locations/{loc['id']}").status_code == 200
+    assert authed_client.get(f"/api/locations/{loc['id']}").status_code == 404
+

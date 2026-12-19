@@ -279,6 +279,26 @@
 		}
 	}
 
+	async function deleteLocation(id: number, label: string) {
+		if (!confirm(`Delete "${label}"? Any boxes assigned here will stay safe and simply become unassigned.`)) {
+			return;
+		}
+		errorMsg = '';
+		okMsg = '';
+		try {
+			await apiFetch(`/api/locations/${id}`, { method: 'DELETE' });
+			if (selectedId === id) {
+				selectedId = null;
+				detail = null;
+				editingDetail = false;
+			}
+			okMsg = `Deleted "${label}".`;
+			await loadLocations();
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Failed to delete location.';
+		}
+	}
+
 	async function tagBoxes(mediaId: number) {
 		const raw = (tagInputByMedia[mediaId] || '').trim();
 		if (!raw) return;
@@ -487,6 +507,13 @@
 				</button>
 				<button class="btn btn-amber btn-sm" type="button" onclick={() => (snapOpen = true)}>
 					+ Wall Photo
+				</button>
+				<button
+					class="btn btn-danger btn-sm"
+					type="button"
+					onclick={() => detail && deleteLocation(detail.id, detail.path)}
+				>
+					Delete
 				</button>
 			</div>
 

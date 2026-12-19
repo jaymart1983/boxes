@@ -274,6 +274,10 @@ def delete_location(
     db: Database = Depends(get_db),
     _user: UserSession = Depends(require_csrf),
 ) -> dict[str, Any]:
+    db.execute(
+        "UPDATE media_asset SET scope = 'inbox', location_id = NULL WHERE location_id = %s AND scope = 'location'",
+        (location_id,),
+    )
     deleted = db.execute("DELETE FROM storage_location WHERE id = %s", (location_id,))
     if not deleted:
         raise HTTPException(status_code=404, detail="Location not found.")
