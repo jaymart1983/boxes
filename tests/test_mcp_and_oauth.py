@@ -1,0 +1,320 @@
+"""End-to-end tests for OAuth 2.1 (Gemini + Claude CIMD), Personal Access Tokens, /mcp tools, contact sheets, and single-use upload tickets."""
+
+from __future__ import annotations
+
+import base64
+import json
+from urllib.parse import parse_qs, urlsplit
+
+from fastapi.testclient import TestClient
+
+from moving.auth.crypto import pkce_s256
+from tests.conftest import make_test_jpeg
+
+
+def _mcp_call(client: TestClient, token: str, method: str, params: dict | None = None, req_id: int = 1):
+    payload: dict = {"jsonrpc": "2.0", "id": req_id, "method": method}
+    if params is not None:
+        payload["params"] = params
+    return client.post(
+        "/mcp",
+        json=payload,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        },
+    )
+
+
+def _extract_tool_json(resp) -> dict:
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "result" in body, body
+    result = body["result"]
+    assert not result.get("isError"), result
+    if "structuredContent" in result and result["structuredContent"] is not None:
+        return result["structuredContent"]
+    text = result["content"][0]["text"]
+    return json.loads(text)
+
+
+def test_oauth21_gemini_flow_and_refresh_rotation(authed_client: TestClient) -> None:
+    # Discovery documents
+    prm = authed_client.get("/.well-known/oauth-protected-resource/mcp")
+    assert prm.status_code == 200
+    assert prm.json()["resource"] == "http://127.0.0.1:8000/mcp"
+
+    asm = authed_client.get("/.well-known/oauth-authorization-server")
+    assert asm.status_code == 200
+    assert asm.json()["authorization_endpoint"] == "http://127.0.0.1:8000/authorize"
+
+    # Unauthenticated /mcp returns 401 with resource_metadata challenge
+    unauth = authed_client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert unauth.status_code == 401
+    assert "resource_metadata=" in unauth.headers["www-authenticate"]
+
+    # Create Gemini OAuth client in Settings
+    created = authed_client.post(
+        "/api/settings/oauth-clients",
+        json={"client_name": "Gemini", "redirect_uris": []},
+    )
+    assert created.status_code == 201
+    cid = created.json()["client_id"]
+    csec = created.json()["client_secret"]
+
+    # Gemini sends a Google redirect URI + long state (>1000 chars) + PKCE S256
+    verifier = "a" * 64
+    challenge = pkce_s256(verifier)
+    long_state = "s" * 1200
+    redirect_uri = "https://oauth-redirect.googleusercontent.com/r/moving-connector"
+
+    auth_get = authed_client.get(
+        "/authorize",
+        params={
+            "response_type": "code",
+            "client_id": cid,
+            "redirect_uri": redirect_uri,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "scope": "moving:read moving:write offline_access",
+            "state": long_state,
+            "resource": "http://127.0.0.1:8000/mcp",
+        },
+        follow_redirects=False,
+    )
+    assert auth_get.status_code == 200
+    assert "Connect Gemini" in auth_get.text
+
+    # Approve consent
+    consent = authed_client.post(
+        "/authorize",
+        data={
+            "decision": "approve",
+            "client_id": cid,
+            "redirect_uri": redirect_uri,
+            "code_challenge": challenge,
+            "scope": "moving:read moving:write",
+            "state": long_state,
+            "resource": "http://127.0.0.1:8000/mcp",
+        },
+        follow_redirects=False,
+    )
+    assert consent.status_code == 302
+    cb_qs = parse_qs(urlsplit(consent.headers["location"]).query)
+    code = cb_qs["code"][0]
+    assert cb_qs["state"][0] == long_state
+
+    # Exchange code for access + refresh tokens
+    tok = authed_client.post(
+        "/token",
+        data={
+            "grant_type": "authorization_code",
+            "client_id": cid,
+            "client_secret": csec,
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "code_verifier": verifier,
+        },
+    )
+    assert tok.status_code == 200
+    tok_json = tok.json()
+    access = tok_json["access_token"]
+    refresh = tok_json["refresh_token"]
+    assert access.startswith("mm_at_")
+    assert refresh.startswith("mm_rt_")
+
+    # Call /mcp tools/list with OAuth access token
+    tools_resp = _mcp_call(authed_client, access, "tools/list")
+    assert tools_resp.status_code == 200
+    tool_names = {t["name"] for t in tools_resp.json()["result"]["tools"]}
+    assert {
+        "search_inventory",
+        "get_photo",
+        "get_contact_sheet",
+        "create_upload_ticket",
+        "tag_boxes_in_location_photo",
+    } <= tool_names
+
+    # Rotate refresh token; old refresh token can no longer be reused
+    rot = authed_client.post(
+        "/token",
+        data={
+            "grant_type": "refresh_token",
+            "client_id": cid,
+            "client_secret": csec,
+            "refresh_token": refresh,
+        },
+    )
+    assert rot.status_code == 200
+    assert rot.json()["access_token"] != access
+
+    reuse = authed_client.post(
+        "/token",
+        data={
+            "grant_type": "refresh_token",
+            "client_id": cid,
+            "client_secret": csec,
+            "refresh_token": refresh,
+        },
+    )
+    assert reuse.status_code == 400
+
+
+def test_pat_mcp_upload_ticket_visual_contact_sheet_and_watermarks(authed_client: TestClient) -> None:
+    # Mint read-write PAT for Antigravity
+    pat_rw = authed_client.post(
+        "/api/settings/tokens",
+        json={"name": "Antigravity RW", "scopes": ["moving:read", "moving:write"]},
+    ).json()["token"]
+    assert pat_rw.startswith("mm_pat_")
+
+    # Mint read-only PAT to verify scope enforcement
+    pat_ro = authed_client.post(
+        "/api/settings/tokens",
+        json={"name": "Read Only", "scopes": ["moving:read"]},
+    ).json()["token"]
+
+    # Read-only PAT cannot call write tool
+    ro_fail = _mcp_call(
+        authed_client,
+        pat_ro,
+        "tools/call",
+        {"name": "upsert_box", "arguments": {"box_number": 50, "title": "Denied"}},
+    )
+    assert ro_fail.status_code == 200
+    assert ro_fail.json()["result"].get("isError") is True
+
+    # Create Box 21 and add items via MCP
+    b21 = _extract_tool_json(
+        _mcp_call(
+            authed_client,
+            pat_rw,
+            "tools/call",
+            {
+                "name": "upsert_box",
+                "arguments": {
+                    "box_number": 21,
+                    "title": "Holiday & Linens",
+                    "category_room": "Dining",
+                    "location_name": "Storage Unit 12",
+                },
+            },
+        )
+    )
+    assert b21["box_number"] == 21
+
+    _extract_tool_json(
+        _mcp_call(
+            authed_client,
+            pat_rw,
+            "tools/call",
+            {
+                "name": "add_box_items",
+                "arguments": {
+                    "box_ref": "21",
+                    "items": [{"name": "Waffle iron", "color_details": "Silver"}],
+                },
+            },
+        )
+    )
+
+    # Mint a single-use upload ticket via MCP for Box 21 photo (including unlisted visual_notes!)
+    ticket = _extract_tool_json(
+        _mcp_call(
+            authed_client,
+            pat_rw,
+            "tools/call",
+            {
+                "name": "create_upload_ticket",
+                "arguments": {
+                    "target_scope": "box",
+                    "box_ref": "21",
+                    "media_kind": "photo",
+                    "expected_filename": "box21_open.jpg",
+                    "caption": "Open top of Box 21",
+                    "visual_notes": "Folded green tablecloth tucked in bottom-left corner",
+                },
+            },
+        )
+    )
+    assert ticket["upload_path"].startswith("/api/uploads/t/mm_up_")
+
+    # Upload raw photo bytes using the one-time ticket (no OAuth header needed!)
+    img_bytes = make_test_jpeg(color=(16, 128, 48))
+    saved_cookies = dict(authed_client.cookies)
+    authed_client.cookies.clear()
+    try:
+        put_resp = authed_client.put(
+            ticket["upload_path"],
+            content=img_bytes,
+            headers={"Content-Type": "image/jpeg"},
+        )
+    finally:
+        authed_client.cookies.update(saved_cookies)
+    assert put_resp.status_code == 201
+    media_id = put_resp.json()["media"]["id"]
+
+    # Reusing the single-use upload ticket must fail (404)
+    put_again = authed_client.put(ticket["upload_path"], content=img_bytes)
+    assert put_again.status_code == 404
+
+    # Search via MCP for "green tablecloth" -> hits Box 21 via visual_notes!
+    found = _extract_tool_json(
+        _mcp_call(
+            authed_client,
+            pat_ro,
+            "tools/call",
+            {"name": "search_inventory", "arguments": {"query": "green tablecloth"}},
+        )
+    )
+    assert any(b["box_number"] == 21 for b in found["boxes"])
+
+    # Pull inline photo via MCP get_photo -> returns TextContent metadata + ImageContent!
+    photo_resp = _mcp_call(
+        authed_client,
+        pat_ro,
+        "tools/call",
+        {"name": "get_photo", "arguments": {"media_id": media_id, "size": "medium"}},
+    )
+    assert photo_resp.status_code == 200
+    contents = photo_resp.json()["result"]["content"]
+    img_blocks = [c for c in contents if c["type"] == "image"]
+    assert len(img_blocks) == 1
+    assert img_blocks[0]["mimeType"] == "image/jpeg"
+    assert len(base64.b64decode(img_blocks[0]["data"])) > 100
+
+    # Pull labeled contact sheet via MCP get_contact_sheet
+    sheet_resp = _mcp_call(
+        authed_client,
+        pat_ro,
+        "tools/call",
+        {"name": "get_contact_sheet", "arguments": {"media_ids": [media_id]}},
+    )
+    assert sheet_resp.status_code == 200
+    sheet_contents = sheet_resp.json()["result"]["content"]
+    sheet_imgs = [c for c in sheet_contents if c["type"] == "image"]
+    assert len(sheet_imgs) == 1
+    assert len(base64.b64decode(sheet_imgs[0]["data"])) > 200
+
+    # Watermark round-trip
+    _extract_tool_json(
+        _mcp_call(
+            authed_client,
+            pat_rw,
+            "tools/call",
+            {
+                "name": "set_ingest_watermark",
+                "arguments": {"source_key": "google_photos_moving", "cursor_value": "2026-12-19T18:00:00Z"},
+            },
+        )
+    )
+    wm = _extract_tool_json(
+        _mcp_call(
+            authed_client,
+            pat_ro,
+            "tools/call",
+            {"name": "get_ingest_watermark", "arguments": {"source_key": "google_photos_moving"}},
+        )
+    )
+    assert wm["cursor_value"] == "2026-12-19T18:00:00Z"

@@ -1,0 +1,84 @@
+# Moving Management stack for Unraid (zero open host ports; embedded Cloudflare Tunnel).
+# Usage: docker compose --env-file /mnt/user/appdata/moving-management/env/host.env -f compose.yml up -d
+
+name: moving-management
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  db:
+    image: ${MOVING_DB_IMAGE:-postgres:16-bookworm}
+    platform: linux/amd64
+    env_file:
+      - ${MOVING_ENV_DIR:-/mnt/user/appdata/moving-management/env}/db.env
+    volumes:
+      - ${MOVING_PGDATA:-/mnt/cache/appdata/moving-management/pgdata}:/var/lib/postgresql/data
+    networks:
+      - data
+    shm_size: 256m
+    stop_grace_period: 45s
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    <<: *logging
+
+  migrate:
+    image: ${MOVING_APP_IMAGE:-ghcr.io/jaymart1983/moving-management:main}
+    profiles: ["tools"]
+    entrypoint: ["dbmate", "--no-dump-schema", "--migrations-dir", "/opt/moving/db/migrations", "--wait", "--wait-timeout", "60s"]
+    command: ["up"]
+    env_file:
+      - ${MOVING_ENV_DIR:-/mnt/user/appdata/moving-management/env}/migrate.env
+    networks:
+      - data
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+    read_only: true
+    <<: [*hardening, *logging]
+
+  app:
+    image: ${MOVING_APP_IMAGE:-ghcr.io/jaymart1983/moving-management:main}
+    init: true
+    env_file:
+      - ${MOVING_ENV_DIR:-/mnt/user/appdata/moving-management/env}/app.env
+    environment:
+      MEDIA_DIR: /data/media
+      WEB_DIR: /opt/moving/web
+    volumes:
+      # Host folder must be owned by uid 10001 (chown -R 10001:10001 /mnt/main/data/moving-management/media)
+      - ${MOVING_MEDIA_DIR:-/mnt/main/data/moving-management/media}:/data/media
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    read_only: true
+    networks:
+      - data
+      - edge
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 30s
+    <<: [*hardening, *logging]
+
+networks:
+  data:
+    internal: true
+  edge:
+    driver: bridge

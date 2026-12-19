@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node / SvelteKit
+web/node_modules/
+web/.svelte-kit/
+web/build/
+
+# Local secrets & runtime data
+.env
+.env.*
+!.env.example
+ops/env/*.env
+!ops/env/*.env.example
+.local-media/
+*.log
+.DS_Store
