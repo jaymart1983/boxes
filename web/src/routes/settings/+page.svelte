@@ -16,6 +16,9 @@
 		client_id: string;
 		client_name: string;
 		redirect_uris: string[];
+		registration_source: string;
+		active_grants: number;
+		approved_at: string | null;
 		created_at: string;
 	}
 
@@ -26,11 +29,11 @@
 	let errorMsg = $state('');
 	let okMsg = $state('');
 
-	let patName = $state('Antigravity');
+	let patName = $state('');
 	let patWrite = $state(true);
 	let newlyMintedPat = $state('');
 
-	let clientName = $state('Gemini');
+	let clientName = $state('');
 	let newlyMintedClient = $state<{ client_id: string; client_secret: string } | null>(null);
 
 	async function load() {
@@ -69,6 +72,7 @@
 
 	async function revokePat(id: number) {
 		await apiFetch(`/api/settings/tokens/${id}`, { method: 'DELETE' });
+		okMsg = 'Token revoked.';
 		await load();
 	}
 
@@ -91,6 +95,7 @@
 
 	async function revokeClient(clientId: string) {
 		await apiFetch(`/api/settings/oauth-clients/${encodeURIComponent(clientId)}`, { method: 'DELETE' });
+		okMsg = 'Disconnected AI client and revoked its keys.';
 		await load();
 	}
 
@@ -104,12 +109,21 @@
 		okMsg = `Copied ${label}.`;
 	}
 
+	function formatDate(iso: string | null): string {
+		if (!iso) return '';
+		try {
+			return new Date(iso).toLocaleDateString();
+		} catch {
+			return '';
+		}
+	}
+
 	onMount(load);
 </script>
 
-<h1 style="margin:0 0 .35rem; font-size:1.45rem;">Settings & AI MCP Access</h1>
+<h1 style="margin:0 0 .35rem; font-size:1.45rem;">Settings &amp; 1-Click MCP</h1>
 <p class="muted" style="margin:0 0 1rem; font-size:.9rem;">
-	Manage your session, quick links, Antigravity Bearer tokens, and Gemini OAuth 2.1 MCP connectors.
+	Connect Gemini, Antigravity, or Claude with one URL—auth keys are created automatically when you click Approve in the popup.
 </p>
 
 {#if errorMsg}<div class="error-banner" style="margin-bottom:.8rem;">{errorMsg}</div>{/if}
@@ -128,95 +142,125 @@
 </div>
 
 <div class="card" style="margin-bottom:1rem;">
-	<h2 style="margin:0 0 .4rem; font-size:1.05rem;">MCP Server Endpoint</h2>
-	<div class="row">
-		<code class="code-pill">{mcpUrl}</code>
-		<button class="btn btn-sm" type="button" onclick={() => copyText(mcpUrl, 'MCP URL')}>Copy URL</button>
+	<div class="row" style="margin-bottom:.45rem;">
+		<h2 style="margin:0; font-size:1.1rem;">1-Click MCP Connection</h2>
+		<span class="badge badge-teal">Auto OAuth 2.1</span>
 	</div>
-	<p class="muted" style="margin:.45rem 0 0; font-size:.86rem;">
-		Supports both OAuth 2.1 (Gemini / Claude) and Personal Bearer Tokens (Antigravity / scripts).
+	<p class="muted" style="margin:0 0 .75rem; font-size:.9rem; line-height:1.45;">
+		Paste this URL into Antigravity, Gemini, Claude, or any MCP client. When the login popup appears, sign in with Google and click <strong>Approve &amp; Connect</strong>—no manual Client IDs or secrets needed.
 	</p>
+	<div class="row">
+		<code class="code-pill" style="flex:1;">{mcpUrl}</code>
+		<button class="btn btn-primary btn-sm" type="button" onclick={() => copyText(mcpUrl, 'MCP URL')}>
+			Copy MCP URL
+		</button>
+	</div>
 </div>
 
-<div class="grid-2" style="align-items:start;">
-	<div class="card">
-		<h2 style="margin:0 0 .5rem; font-size:1.05rem;">Personal Access Tokens (Antigravity)</h2>
-		<p class="muted" style="margin:0 0 .75rem; font-size:.86rem;">
-			Create a scoped Bearer token for Antigravity MCP or automated photo/video upload scripts.
+<div class="card" style="margin-bottom:1rem;">
+	<h2 style="margin:0 0 .5rem; font-size:1.05rem;">Connected AI Apps ({clients.length})</h2>
+	{#if clients.length === 0}
+		<p class="muted" style="margin:0; font-size:.9rem;">
+			No AI apps connected yet. Start an MCP connection from Gemini, Antigravity, or Claude using the URL above and click <strong>Approve &amp; Connect</strong>.
 		</p>
-
-		{#if newlyMintedPat}
-			<div class="ok-banner" style="margin-bottom:.75rem;">
-				<div><strong>Copy this token now (shown once):</strong></div>
-				<code style="display:block; word-break:break-all; margin:.35rem 0;">{newlyMintedPat}</code>
-				<button class="btn btn-sm" type="button" onclick={() => copyText(newlyMintedPat, 'Bearer token')}>Copy Token</button>
-			</div>
-		{/if}
-
-		<form onsubmit={createPat} style="display:flex; flex-direction:column; gap:.55rem; margin-bottom:.85rem;">
-			<input class="input" bind:value={patName} placeholder="Token name (e.g. Antigravity)" required />
-			<label class="row" style="font-size:.88rem; cursor:pointer;">
-				<input type="checkbox" bind:checked={patWrite} /> Allow write tools (upsert boxes, upload tickets)
-			</label>
-			<button class="btn btn-primary btn-sm" type="submit">Mint Personal Access Token</button>
-		</form>
-
-		{#each pats as p (p.id)}
-			<div class="token-row">
-				<div>
-					<strong>{p.name}</strong> <code class="muted">{p.token_prefix}…</code>
-					<div class="muted" style="font-size:.78rem;">{p.scopes.join(', ')}</div>
-				</div>
-				<button class="btn btn-sm btn-danger" type="button" onclick={() => revokePat(p.id)}>Revoke</button>
-			</div>
-		{/each}
-	</div>
-
-	<div class="card">
-		<h2 style="margin:0 0 .5rem; font-size:1.05rem;">OAuth 2.1 Clients (Gemini)</h2>
-		<p class="muted" style="margin:0 0 .75rem; font-size:.86rem;">
-			Generate a Client ID & Secret for Gemini custom MCP connectors (Google redirect URIs are accepted automatically). Claude CIMD is built in.
-		</p>
-
-		{#if newlyMintedClient}
-			<div class="ok-banner" style="margin-bottom:.75rem;">
-				<div><strong>Copy client secret now (shown once):</strong></div>
-				<div style="margin-top:.35rem; font-size:.85rem;">
-					Client ID: <code>{newlyMintedClient.client_id}</code>
-				</div>
-				<div style="margin:.25rem 0 .45rem; font-size:.85rem; word-break:break-all;">
-					Client Secret: <code>{newlyMintedClient.client_secret}</code>
-				</div>
-				<div class="row">
-					<button class="btn btn-sm" type="button" onclick={() => copyText(newlyMintedClient?.client_id ?? '', 'Client ID')}>Copy ID</button>
-					<button class="btn btn-sm" type="button" onclick={() => copyText(newlyMintedClient?.client_secret ?? '', 'Client Secret')}>Copy Secret</button>
-				</div>
-			</div>
-		{/if}
-
-		<form onsubmit={createOAuthClient} style="display:flex; flex-direction:column; gap:.55rem; margin-bottom:.85rem;">
-			<input class="input" bind:value={clientName} placeholder="Client name (e.g. Gemini)" required />
-			<button class="btn btn-primary btn-sm" type="submit">Create OAuth Client</button>
-		</form>
-
+	{:else}
 		{#each clients as c (c.client_id)}
 			<div class="token-row">
 				<div>
-					<strong>{c.client_name}</strong>
-					<div class="muted" style="font-size:.78rem; word-break:break-all;">{c.client_id}</div>
+					<div class="row" style="gap:.4rem;">
+						<strong>{c.client_name}</strong>
+						<span class="badge">{c.registration_source === 'dcr' ? '1-click' : c.registration_source}</span>
+					</div>
+					<div class="muted" style="font-size:.8rem; margin-top:.15rem;">
+						Connected {formatDate(c.approved_at || c.created_at)}
+						{#if c.active_grants > 0}· {c.active_grants} active session{c.active_grants > 1 ? 's' : ''}{/if}
+					</div>
 				</div>
-				<button class="btn btn-sm btn-danger" type="button" onclick={() => revokeClient(c.client_id)}>Revoke</button>
+				<button class="btn btn-sm btn-danger" type="button" onclick={() => revokeClient(c.client_id)}>
+					Disconnect
+				</button>
 			</div>
 		{/each}
-	</div>
+	{/if}
 </div>
+
+<details class="card advanced-box">
+	<summary style="font-weight:700; cursor:pointer; user-select:none;">
+		Advanced: Manual API Tokens &amp; Static OAuth Clients
+	</summary>
+	<p class="muted" style="margin:.6rem 0 1rem; font-size:.86rem;">
+		Only needed for scripts or clients that do not support automatic OAuth 2.1 discovery / Dynamic Client Registration.
+	</p>
+
+	<div class="grid-2" style="align-items:start;">
+		<div>
+			<h3 style="margin:0 0 .45rem; font-size:.98rem;">Personal Access Tokens (Bearer)</h3>
+			{#if newlyMintedPat}
+				<div class="ok-banner" style="margin-bottom:.75rem;">
+					<div><strong>Copy this token now (shown once):</strong></div>
+					<code style="display:block; word-break:break-all; margin:.35rem 0;">{newlyMintedPat}</code>
+					<button class="btn btn-sm" type="button" onclick={() => copyText(newlyMintedPat, 'Bearer token')}>
+						Copy Token
+					</button>
+				</div>
+			{/if}
+
+			<form onsubmit={createPat} style="display:flex; flex-direction:column; gap:.55rem; margin-bottom:.75rem;">
+				<input class="input" bind:value={patName} placeholder="Token name (e.g. Upload Script)" required />
+				<label class="row" style="font-size:.86rem; cursor:pointer;">
+					<input type="checkbox" bind:checked={patWrite} /> Allow write tools
+				</label>
+				<button class="btn btn-sm" type="submit">Mint Bearer Token</button>
+			</form>
+
+			{#each pats as p (p.id)}
+				<div class="token-row">
+					<div>
+						<strong>{p.name}</strong> <code class="muted">{p.token_prefix}…</code>
+						<div class="muted" style="font-size:.78rem;">{p.scopes.join(', ')}</div>
+					</div>
+					<button class="btn btn-sm btn-danger" type="button" onclick={() => revokePat(p.id)}>Revoke</button>
+				</div>
+			{/each}
+		</div>
+
+		<div>
+			<h3 style="margin:0 0 .45rem; font-size:.98rem;">Static OAuth Client</h3>
+			{#if newlyMintedClient}
+				<div class="ok-banner" style="margin-bottom:.75rem;">
+					<div><strong>Copy client secret now (shown once):</strong></div>
+					<div style="margin-top:.35rem; font-size:.85rem;">
+						Client ID: <code>{newlyMintedClient.client_id}</code>
+					</div>
+					<div style="margin:.25rem 0 .45rem; font-size:.85rem; word-break:break-all;">
+						Client Secret: <code>{newlyMintedClient.client_secret}</code>
+					</div>
+					<div class="row">
+						<button class="btn btn-sm" type="button" onclick={() => copyText(newlyMintedClient?.client_id ?? '', 'Client ID')}>
+							Copy ID
+						</button>
+						<button class="btn btn-sm" type="button" onclick={() => copyText(newlyMintedClient?.client_secret ?? '', 'Client Secret')}>
+							Copy Secret
+						</button>
+					</div>
+				</div>
+			{/if}
+
+			<form onsubmit={createOAuthClient} style="display:flex; flex-direction:column; gap:.55rem;">
+				<input class="input" bind:value={clientName} placeholder="Client name (optional fallback)" required />
+				<button class="btn btn-sm" type="submit">Create Static Client</button>
+			</form>
+		</div>
+	</div>
+</details>
 
 <style>
 	.code-pill {
 		background: var(--surface-alt);
-		padding: 0.45rem 0.7rem;
+		padding: 0.55rem 0.8rem;
 		border-radius: 8px;
-		font-size: 0.88rem;
+		font-size: 0.92rem;
+		font-weight: 600;
 		word-break: break-all;
 	}
 	.token-row {
@@ -224,7 +268,14 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.5rem;
-		padding: 0.55rem 0;
+		padding: 0.6rem 0;
 		border-top: 1px solid var(--border);
+	}
+	.token-row:first-of-type {
+		border-top: 0;
+		padding-top: 0.2rem;
+	}
+	.advanced-box summary {
+		color: var(--muted);
 	}
 </style>

@@ -1,11 +1,13 @@
-"""OAuth 2.1 discovery, /authorize consent, /token exchange, and Settings management APIs."""
+"""OAuth 2.1 discovery, RFC 7591 /register (1-click DCR), /authorize consent, /token exchange, and Settings APIs."""
 
 from __future__ import annotations
 
 import base64
 import html
+import time
+from collections import defaultdict, deque
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -19,6 +21,26 @@ from moving.config import Settings
 from moving.db import Database
 
 router = APIRouter(tags=["oauth"])
+
+# Lightweight in-memory rate limiter for /register (max 25 registrations / 15 min per client IP)
+_DCR_WINDOW_SEC = 900.0
+_DCR_MAX_PER_IP = 25
+_dcr_hits: dict[str, deque[float]] = defaultdict(deque)
+
+
+def _check_dcr_rate_limit(request: Request) -> None:
+    ip = (
+        request.headers.get("cf-connecting-ip")
+        or (request.headers.get("x-forwarded-for") or "").split(",", 1)[0].strip()
+        or (request.client.host if request.client else "unknown")
+    )
+    now = time.monotonic()
+    bucket = _dcr_hits[ip]
+    while bucket and now - bucket[0] > _DCR_WINDOW_SEC:
+        bucket.popleft()
+    if len(bucket) >= _DCR_MAX_PER_IP:
+        raise HTTPException(status_code=429, detail="Too many client registration requests. Try again shortly.")
+    bucket.append(now)
 
 
 @router.get("/.well-known/oauth-protected-resource/mcp")
@@ -40,13 +62,72 @@ def authorization_server_metadata(settings: Settings = Depends(get_settings)) ->
         "issuer": iss,
         "authorization_endpoint": f"{iss}/authorize",
         "token_endpoint": f"{iss}/token",
+        "registration_endpoint": f"{iss}/register",
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "code_challenge_methods_supported": ["S256"],
-        "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
+        "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
         "scopes_supported": list(cfg.ALL_SCOPES),
         "client_id_metadata_document_supported": True,
     }
+
+
+@router.post("/register", status_code=status.HTTP_201_CREATED)
+async def oauth_register_client(
+    request: Request,
+    db: Database = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> JSONResponse:
+    """RFC 7591 Dynamic Client Registration for 1-click MCP setup.
+
+    Registered clients remain pending and cannot issue tokens until an allowlisted household user
+    signs in with Google and clicks Approve on /authorize.
+    """
+    _check_dcr_rate_limit(request)
+    try:
+        payload = await request.json()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="Invalid JSON body.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Registration body must be a JSON object.")
+
+    raw_uris = payload.get("redirect_uris")
+    if not isinstance(raw_uris, list) or not raw_uris or len(raw_uris) > cfg.MAX_REDIRECT_URIS:
+        return JSONResponse(
+            status_code=400,
+            content={"error": "invalid_redirect_uri", "error_description": "Provide 1 to 8 valid redirect_uris."},
+        )
+
+    redirect_uris: list[str] = []
+    for u in raw_uris:
+        if not isinstance(u, str) or not cfg.is_valid_registration_redirect_uri(u.strip()):
+            return JSONResponse(
+                status_code=400,
+                content={"error": "invalid_redirect_uri", "error_description": f"Unsupported redirect_uri: {u}"},
+            )
+        clean = u.strip()
+        if clean not in redirect_uris:
+            redirect_uris.append(clean)
+
+    auth_method = str(payload.get("token_endpoint_auth_method") or "none").strip()
+    if auth_method not in cfg.VALID_AUTH_METHODS:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "error": "invalid_client_metadata",
+                "error_description": "token_endpoint_auth_method must be none, client_secret_post, or client_secret_basic.",
+            },
+        )
+
+    client_name = str(payload.get("client_name") or "MCP Client").strip() or "MCP Client"
+    registered = store.register_dynamic_client(
+        db,
+        settings,
+        client_name=client_name,
+        redirect_uris=redirect_uris,
+        token_endpoint_auth_method=auth_method,
+    )
+    return JSONResponse(status_code=201, content=registered, headers={"Cache-Control": "no-store"})
 
 
 def _consent_page(
@@ -60,9 +141,10 @@ def _consent_page(
     code_challenge: str,
     scopes: list[str],
     resource: str,
+    is_new_client: bool,
 ) -> HTMLResponse:
     scope_labels = {
-        cfg.SCOPE_READ: "Read boxes, locations, dispositions, photos, and video keyframes",
+        cfg.SCOPE_READ: "Search & read boxes, locations, dispositions, photos, and video keyframes",
         cfg.SCOPE_WRITE: "Create/update boxes, tag storage photos, and mint single-use upload tickets",
     }
     scope_items = "".join(
@@ -80,37 +162,49 @@ def _consent_page(
             ("resource", resource),
         ]
     )
+    parsed_cb = urlsplit(redirect_uri)
+    cb_display = f"{parsed_cb.scheme}://{parsed_cb.netloc}{parsed_cb.path}" if parsed_cb.netloc else redirect_uri
+    badge = '<span class="badge">New connection · keys created on approve</span>' if is_new_client else ""
+
     body = f"""<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Authorize {html.escape(client_name)} — {html.escape(app_name)}</title>
+  <title>Connect {html.escape(client_name)} — {html.escape(app_name)}</title>
   <style>
     body {{ font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #f8fafc;
            display: grid; place-items: center; min-height: 100vh; margin: 0; padding: 1.25rem; }}
-    .card {{ width: 100%; max-width: 28rem; background: #1e293b; border: 1px solid #334155;
+    .card {{ width: 100%; max-width: 29rem; background: #1e293b; border: 1px solid #334155;
              border-radius: 1rem; padding: 1.75rem; box-shadow: 0 20px 40px rgba(0,0,0,.35); }}
-    h1 {{ margin: 0 0 .5rem; font-size: 1.3rem; }}
-    .sub {{ color: #94a3b8; font-size: .9rem; margin-bottom: 1rem; }}
-    ul {{ padding-left: 1.2rem; color: #e2e8f0; line-height: 1.5; margin: 0 0 1.5rem; }}
+    h1 {{ margin: .4rem 0 .4rem; font-size: 1.35rem; }}
+    .badge {{ display: inline-block; background: #0f766e; color: #ccfbf1; font-size: .75rem;
+              font-weight: 700; padding: .22rem .55rem; border-radius: 999px; }}
+    .sub {{ color: #94a3b8; font-size: .88rem; margin-bottom: 1rem; }}
+    .cb {{ background: #0f172a; border: 1px solid #334155; border-radius: .6rem; padding: .5rem .7rem;
+           font-family: ui-monospace, SFMono-Regular, monospace; font-size: .78rem; color: #cbd5e1;
+           word-break: break-all; margin-bottom: 1rem; }}
+    ul {{ padding-left: 1.2rem; color: #e2e8f0; line-height: 1.5; margin: 0 0 1.4rem; }}
     .actions {{ display: flex; gap: .75rem; }}
-    button {{ flex: 1; padding: .75rem 1rem; border-radius: .65rem; border: 0; font-weight: 600; cursor: pointer; }}
-    .approve {{ background: #22c55e; color: #052e16; }}
+    button {{ flex: 1; padding: .8rem 1rem; border-radius: .65rem; border: 0; font-weight: 700;
+              font-size: .95rem; cursor: pointer; }}
+    .approve {{ background: #14b8a6; color: #042f2e; }}
     .deny {{ background: #334155; color: #f8fafc; }}
   </style>
 </head>
 <body>
   <div class="card">
+    {badge}
     <h1>Connect {html.escape(client_name)}</h1>
-    <div class="sub">Signed in as {html.escape(user_email)} · {html.escape(app_name)} MCP</div>
-    <p>This AI client is requesting access to your moving inventory:</p>
+    <div class="sub">Signed in as <strong>{html.escape(user_email)}</strong> · {html.escape(app_name)} MCP</div>
+    <div class="cb">Callback: {html.escape(cb_display)}</div>
+    <p style="margin:0 0 .5rem; font-size:.92rem;">Clicking <strong>Approve</strong> creates OAuth keys granting:</p>
     <ul>{scope_items}</ul>
     <form method="post" action="/authorize">
       {hidden}
       <div class="actions">
         <button type="submit" name="decision" value="deny" class="deny">Deny</button>
-        <button type="submit" name="decision" value="approve" class="approve">Approve</button>
+        <button type="submit" name="decision" value="approve" class="approve">Approve &amp; Connect</button>
       </div>
     </form>
   </div>
@@ -141,9 +235,9 @@ def oauth_authorize_get(
     if len(state) > cfg.MAX_STATE_LENGTH:
         raise HTTPException(status_code=400, detail="state parameter too long.")
 
-    client = store.lookup_oauth_client(db, client_id)
+    client = store.lookup_oauth_client(db, client_id, require_approved=False)
     if not client:
-        raise HTTPException(status_code=400, detail="Unknown OAuth client_id.")
+        raise HTTPException(status_code=400, detail="Unknown or expired OAuth client_id.")
     if not cfg.is_allowed_redirect_uri(
         redirect_uri,
         registered_uris=client["redirect_uris"],
@@ -157,7 +251,6 @@ def oauth_authorize_get(
         raise HTTPException(status_code=400, detail="Invalid resource parameter.")
 
     if user is None:
-        # Preserve full /authorize?... query across Google OIDC sign-in!
         next_url = request.url.path + (f"?{request.url.query}" if request.url.query else "")
         return RedirectResponse(
             url=f"/auth/google/start?{urlencode({'next': next_url})}",
@@ -175,6 +268,7 @@ def oauth_authorize_get(
         code_challenge=code_challenge,
         scopes=scopes,
         resource=expected_res,
+        is_new_client=client["approved_at"] is None,
     )
 
 
@@ -195,7 +289,7 @@ def oauth_authorize_post(
     if not verify_same_origin(request, settings):
         raise HTTPException(status_code=403, detail="Cross-origin consent submission rejected.")
 
-    client = store.lookup_oauth_client(db, client_id)
+    client = store.lookup_oauth_client(db, client_id, require_approved=False)
     if not client or not cfg.is_allowed_redirect_uri(
         redirect_uri,
         registered_uris=client["redirect_uris"],
@@ -205,13 +299,24 @@ def oauth_authorize_post(
 
     sep = "&" if "?" in redirect_uri else "?"
     if decision != "approve":
+        # Clean up denied pending DCR client immediately
+        if client["approved_at"] is None:
+            store.revoke_oauth_client(db, client_id)
         params = {"error": "access_denied"}
         if state:
             params["state"] = state
         return RedirectResponse(url=f"{redirect_uri}{sep}{urlencode(params)}", status_code=302)
 
-    if client["is_confidential"]:
-        store.remember_redirect_uri(db, client_id, redirect_uri)
+    # Approve activates the pending DCR/CIMD client and creates the OAuth keys!
+    store.approve_oauth_client(
+        db,
+        client_id=client_id,
+        client_name=client["client_name"],
+        redirect_uri=redirect_uri,
+        user_id=user.user_id,
+        is_confidential=client["is_confidential"],
+        registration_source=client.get("registration_source", "dcr"),
+    )
 
     scopes = cfg.parse_scopes(scope)
     expected_res = cfg.normalize_resource(resource or cfg.resource_url(settings.public_origin))
@@ -256,7 +361,8 @@ async def oauth_token(
     client_id = str(form.get("client_id") or basic_id or "")
     client_secret = str(form.get("client_secret") or basic_secret or "")
 
-    client = store.lookup_oauth_client(db, client_id)
+    # Only explicitly approved clients can exchange codes or refresh tokens!
+    client = store.lookup_oauth_client(db, client_id, require_approved=True)
     if not client or not store.verify_client_secret(settings, client, client_secret or None):
         return JSONResponse(
             status_code=401,
@@ -307,7 +413,7 @@ async def oauth_token(
     )
 
 
-# --- Settings APIs for managing Personal Access Tokens (Antigravity) & OAuth Clients (Gemini) ---
+# --- Settings APIs for viewing/revoking Connected AI Clients & optional manual fallback tokens ---
 
 
 class CreatePatRequest(BaseModel):
@@ -368,6 +474,7 @@ def get_oauth_clients(
 ) -> dict[str, Any]:
     return {
         "mcp_url": cfg.resource_url(settings.public_origin),
+        "dcr_enabled": True,
         "clients": store.list_oauth_clients(db),
         "built_in_public_clients": [
             {"client_id": c.client_id, "client_name": c.client_name}
@@ -394,7 +501,7 @@ def post_oauth_client(
     return created
 
 
-@router.delete("/api/settings/oauth-clients/{client_id}")
+@router.delete("/api/settings/oauth-clients/{client_id:path}")
 def delete_oauth_client(
     client_id: str,
     db: Database = Depends(get_db),

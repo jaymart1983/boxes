@@ -32,7 +32,7 @@ IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
 class SpaStaticFiles(StaticFiles):
     """Serve SvelteKit static build with SPA fallback for client routes."""
 
-    _NO_FALLBACK = ("api", "auth", "_app", ".well-known", "mcp", "authorize", "token", "healthz")
+    _NO_FALLBACK = ("api", "auth", "_app", ".well-known", "mcp", "authorize", "token", "register", "healthz")
 
     def __init__(self, *args: object, app_name: str, app_short_name: str, **kwargs: object) -> None:
         super().__init__(*args, **kwargs)  # type: ignore[arg-type]

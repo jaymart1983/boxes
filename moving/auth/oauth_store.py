@@ -1,4 +1,4 @@
-"""Database persistence for OAuth 2.1 clients, codes, tokens, and Personal Access Tokens (PATs)."""
+"""Database persistence for OAuth 2.1 clients (manual + 1-click DCR), codes, tokens, and PATs."""
 
 from __future__ import annotations
 
@@ -32,6 +32,14 @@ class McpCaller:
         return scope in self.scopes
 
 
+def purge_expired_pending_clients(db: Database) -> None:
+    cutoff = datetime.now(UTC) - cfg.PENDING_CLIENT_TTL
+    db.execute(
+        "DELETE FROM oauth_client WHERE approved_at IS NULL AND revoked_at IS NULL AND created_at < %s",
+        (cutoff,),
+    )
+
+
 def create_oauth_client(
     db: Database,
     settings: Settings,
@@ -40,17 +48,23 @@ def create_oauth_client(
     redirect_uris: list[str],
     user_id: int,
 ) -> dict[str, Any]:
+    """Create a manually pre-approved confidential OAuth client (Advanced fallback)."""
+    now = datetime.now(UTC)
     client_id = f"mm_cid_{secrets.token_hex(12)}"
     raw_secret = mint_token(cfg.CLIENT_SECRET_PREFIX, 32)
     secret_hash = keyed_hash(settings.session_key, raw_secret, context=CLIENT_SECRET_CTX)
     clean_uris = [u.strip() for u in redirect_uris if u.strip()]
     row = db.fetch_one(
         """
-        INSERT INTO oauth_client (client_id, client_name, client_secret_hash, redirect_uris, is_confidential, created_by_user_id)
-        VALUES (%s, %s, %s, %s, TRUE, %s)
+        INSERT INTO oauth_client (
+            client_id, client_name, client_secret_hash, redirect_uris,
+            is_confidential, created_by_user_id, approved_at,
+            registration_source, token_endpoint_auth_method
+        )
+        VALUES (%s, %s, %s, %s, TRUE, %s, %s, 'manual', 'client_secret_post')
         RETURNING client_id, client_name, redirect_uris, created_at
         """,
-        (client_id, client_name.strip(), secret_hash, Jsonb(clean_uris), user_id),
+        (client_id, client_name.strip(), secret_hash, Jsonb(clean_uris), user_id, now),
     )
     assert row is not None
     return {
@@ -62,13 +76,128 @@ def create_oauth_client(
     }
 
 
+def register_dynamic_client(
+    db: Database,
+    settings: Settings,
+    *,
+    client_name: str,
+    redirect_uris: list[str],
+    token_endpoint_auth_method: str,
+) -> dict[str, Any]:
+    """Register a temporary pending OAuth client (RFC 7591); activated only when user clicks Approve."""
+    purge_expired_pending_clients(db)
+    client_id = f"mm_dcr_{secrets.token_hex(12)}"
+    is_confidential = token_endpoint_auth_method != "none"  # noqa: S105
+    raw_secret: str | None = None
+    secret_hash: str | None = None
+    if is_confidential:
+        raw_secret = mint_token(cfg.CLIENT_SECRET_PREFIX, 32)
+        secret_hash = keyed_hash(settings.session_key, raw_secret, context=CLIENT_SECRET_CTX)
+
+    now = datetime.now(UTC)
+    db.execute(
+        """
+        INSERT INTO oauth_client (
+            client_id, client_name, client_secret_hash, redirect_uris,
+            is_confidential, approved_at, registration_source, token_endpoint_auth_method
+        )
+        VALUES (%s, %s, %s, %s, %s, NULL, 'dcr', %s)
+        """,
+        (
+            client_id,
+            client_name.strip()[: cfg.MAX_CLIENT_NAME_LENGTH] or "MCP Client",
+            secret_hash,
+            Jsonb(redirect_uris),
+            is_confidential,
+            token_endpoint_auth_method,
+        ),
+    )
+    resp: dict[str, Any] = {
+        "client_id": client_id,
+        "client_name": client_name.strip()[: cfg.MAX_CLIENT_NAME_LENGTH] or "MCP Client",
+        "redirect_uris": redirect_uris,
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": token_endpoint_auth_method,
+        "client_id_issued_at": int(now.timestamp()),
+    }
+    if raw_secret is not None:
+        resp["client_secret"] = raw_secret
+        resp["client_secret_expires_at"] = 0
+    return resp
+
+
+def approve_oauth_client(
+    db: Database,
+    *,
+    client_id: str,
+    client_name: str,
+    redirect_uri: str,
+    user_id: int,
+    is_confidential: bool,
+    registration_source: str = "dcr",
+) -> None:
+    """Activate a pending DCR client (or record a CIMD client) upon explicit user consent."""
+    now = datetime.now(UTC)
+    row = db.fetch_one("SELECT client_id, redirect_uris FROM oauth_client WHERE client_id = %s", (client_id,))
+    if row:
+        uris = list(row["redirect_uris"] or [])
+        if redirect_uri not in uris:
+            uris.append(redirect_uri)
+        db.execute(
+            """
+            UPDATE oauth_client
+            SET approved_at = COALESCE(approved_at, %s),
+                created_by_user_id = COALESCE(created_by_user_id, %s),
+                redirect_uris = %s
+            WHERE client_id = %s
+            """,
+            (now, user_id, Jsonb(uris), client_id),
+        )
+    else:
+        # First-time approval of a CIMD public client (e.g. Claude) — record it so user can view/revoke it in Settings!
+        db.execute(
+            """
+            INSERT INTO oauth_client (
+                client_id, client_name, client_secret_hash, redirect_uris,
+                is_confidential, created_by_user_id, approved_at,
+                registration_source, token_endpoint_auth_method
+            )
+            VALUES (%s, %s, NULL, %s, %s, %s, %s, %s, 'none')
+            ON CONFLICT (client_id) DO UPDATE
+            SET revoked_at = NULL,
+                approved_at = %s,
+                redirect_uris = EXCLUDED.redirect_uris
+            """,
+            (client_id, client_name, Jsonb([redirect_uri]), is_confidential, user_id, now, registration_source, now),
+        )
+
+
 def list_oauth_clients(db: Database) -> list[dict[str, Any]]:
+    """List only approved, non-revoked OAuth clients (hiding abandoned unapproved DCR attempts)."""
+    purge_expired_pending_clients(db)
     rows = db.fetch_all(
         """
-        SELECT client_id, client_name, redirect_uris, is_confidential, created_at
-        FROM oauth_client
-        WHERE revoked_at IS NULL
-        ORDER BY created_at DESC
+        SELECT
+            c.client_id,
+            c.client_name,
+            c.redirect_uris,
+            c.is_confidential,
+            c.registration_source,
+            c.approved_at,
+            c.created_at,
+            (
+                SELECT count(*)
+                FROM oauth_token t
+                WHERE t.client_id = c.client_id
+                  AND t.token_type = 'refresh'
+                  AND t.revoked_at IS NULL
+                  AND t.expires_at > now()
+            ) AS active_grants
+        FROM oauth_client c
+        WHERE c.revoked_at IS NULL
+          AND c.approved_at IS NOT NULL
+        ORDER BY c.approved_at DESC, c.created_at DESC
         """
     )
     return [
@@ -77,6 +206,9 @@ def list_oauth_clients(db: Database) -> list[dict[str, Any]]:
             "client_name": r["client_name"],
             "redirect_uris": list(r["redirect_uris"] or []),
             "is_confidential": bool(r["is_confidential"]),
+            "registration_source": r["registration_source"],
+            "active_grants": int(r["active_grants"]),
+            "approved_at": r["approved_at"].isoformat() if r["approved_at"] else None,
             "created_at": r["created_at"].isoformat(),
         }
         for r in rows
@@ -89,15 +221,14 @@ def revoke_oauth_client(db: Database, client_id: str) -> bool:
         "UPDATE oauth_client SET revoked_at = %s WHERE client_id = %s AND revoked_at IS NULL",
         (now, client_id),
     )
-    if count:
-        db.execute(
-            "UPDATE oauth_token SET revoked_at = %s WHERE client_id = %s AND revoked_at IS NULL",
-            (now, client_id),
-        )
-    return count > 0
+    token_count = db.execute(
+        "UPDATE oauth_token SET revoked_at = %s WHERE client_id = %s AND revoked_at IS NULL",
+        (now, client_id),
+    )
+    return count > 0 or token_count > 0
 
 
-def lookup_oauth_client(db: Database, client_id: str) -> dict[str, Any] | None:
+def lookup_oauth_client(db: Database, client_id: str, *, require_approved: bool = False) -> dict[str, Any] | None:
     if client_id in cfg.CIMD_ALLOWLIST:
         cimd = cfg.CIMD_ALLOWLIST[client_id]
         return {
@@ -106,6 +237,8 @@ def lookup_oauth_client(db: Database, client_id: str) -> dict[str, Any] | None:
             "client_secret_hash": None,
             "redirect_uris": list(cimd.redirect_uris),
             "is_confidential": False,
+            "registration_source": "cimd",
+            "approved_at": datetime.now(UTC),
         }
     row = db.fetch_one(
         "SELECT * FROM oauth_client WHERE client_id = %s AND revoked_at IS NULL",
@@ -113,12 +246,19 @@ def lookup_oauth_client(db: Database, client_id: str) -> dict[str, Any] | None:
     )
     if not row:
         return None
+    if row["approved_at"] is None:
+        if require_approved:
+            return None
+        if datetime.now(UTC) - row["created_at"] > cfg.PENDING_CLIENT_TTL:
+            return None
     return {
         "client_id": row["client_id"],
         "client_name": row["client_name"],
         "client_secret_hash": row["client_secret_hash"],
         "redirect_uris": list(row["redirect_uris"] or []),
         "is_confidential": bool(row["is_confidential"]),
+        "registration_source": row["registration_source"],
+        "approved_at": row["approved_at"],
     }
 
 
@@ -130,20 +270,6 @@ def verify_client_secret(settings: Settings, client: dict[str, Any], raw_secret:
         return False
     actual = keyed_hash(settings.session_key, raw_secret, context=CLIENT_SECRET_CTX)
     return constant_time_equals(actual, expected)
-
-
-def remember_redirect_uri(db: Database, client_id: str, redirect_uri: str) -> None:
-    """Persist a newly approved Google/AI redirect URI onto a confidential client."""
-    row = db.fetch_one("SELECT redirect_uris FROM oauth_client WHERE client_id = %s", (client_id,))
-    if not row:
-        return
-    uris = list(row["redirect_uris"] or [])
-    if redirect_uri not in uris:
-        uris.append(redirect_uri)
-        db.execute(
-            "UPDATE oauth_client SET redirect_uris = %s WHERE client_id = %s",
-            (Jsonb(uris), client_id),
-        )
 
 
 def issue_authorization_code(

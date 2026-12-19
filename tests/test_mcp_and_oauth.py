@@ -318,3 +318,103 @@ def test_pat_mcp_upload_ticket_visual_contact_sheet_and_watermarks(authed_client
         )
     )
     assert wm["cursor_value"] == "2026-12-19T18:00:00Z"
+
+
+def test_one_click_dcr_creates_keys_on_approve(authed_client: TestClient) -> None:
+    # 1. Discovery advertises registration_endpoint for 1-click setup
+    meta = authed_client.get("/.well-known/oauth-authorization-server").json()
+    assert meta["registration_endpoint"] == "http://127.0.0.1:8000/register"
+
+    # 2. Client registers dynamically (unauthenticated, public PKCE client)
+    reg = authed_client.post(
+        "/register",
+        json={
+            "client_name": "Antigravity MCP",
+            "redirect_uris": ["http://127.0.0.1:41999/oauth/callback"],
+            "token_endpoint_auth_method": "none",
+        },
+    )
+    assert reg.status_code == 201
+    reg_json = reg.json()
+    cid = reg_json["client_id"]
+    assert cid.startswith("mm_dcr_")
+    assert "client_secret" not in reg_json
+
+    # 3. Before user clicks Approve: client is NOT shown in Settings and cannot use /token
+    listed_before = authed_client.get("/api/settings/oauth-clients").json()["clients"]
+    assert all(c["client_id"] != cid for c in listed_before)
+
+    early_tok = authed_client.post(
+        "/token",
+        data={
+            "grant_type": "authorization_code",
+            "client_id": cid,
+            "code": "fake",
+            "redirect_uri": "http://127.0.0.1:41999/oauth/callback",
+            "code_verifier": "v" * 48,
+        },
+    )
+    assert early_tok.status_code == 401
+
+    # 4. Popup opens /authorize -> CSP omits restrictive form-action so callback redirect works
+    verifier = "b" * 64
+    challenge = pkce_s256(verifier)
+    redirect_uri = "http://127.0.0.1:41999/oauth/callback"
+
+    popup = authed_client.get(
+        "/authorize",
+        params={
+            "response_type": "code",
+            "client_id": cid,
+            "redirect_uri": redirect_uri,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": "dcr-state-1",
+        },
+        follow_redirects=False,
+    )
+    assert popup.status_code == 200
+    assert "Approve &amp; Connect" in popup.text
+    assert "form-action" not in popup.headers.get("content-security-policy", "")
+
+    # 5. User clicks Approve -> activates client and issues auth code
+    approved = authed_client.post(
+        "/authorize",
+        data={
+            "decision": "approve",
+            "client_id": cid,
+            "redirect_uri": redirect_uri,
+            "code_challenge": challenge,
+            "state": "dcr-state-1",
+        },
+        follow_redirects=False,
+    )
+    assert approved.status_code == 302
+    code = parse_qs(urlsplit(approved.headers["location"]).query)["code"][0]
+
+    # 6. Client exchanges code (no client_secret needed for public PKCE client) and calls /mcp
+    tok = authed_client.post(
+        "/token",
+        data={
+            "grant_type": "authorization_code",
+            "client_id": cid,
+            "code": code,
+            "redirect_uri": redirect_uri,
+            "code_verifier": verifier,
+        },
+    )
+    assert tok.status_code == 200
+    access = tok.json()["access_token"]
+    assert _mcp_call(authed_client, access, "tools/list").status_code == 200
+
+    # 7. Now appears in Settings -> Connected AI Apps, and Disconnect revokes its access
+    listed_after = authed_client.get("/api/settings/oauth-clients").json()["clients"]
+    match = [c for c in listed_after if c["client_id"] == cid]
+    assert len(match) == 1
+    assert match[0]["registration_source"] == "dcr"
+    assert match[0]["active_grants"] >= 1
+
+    rev = authed_client.delete(f"/api/settings/oauth-clients/{cid}")
+    assert rev.status_code == 200
+    assert _mcp_call(authed_client, access, "tools/list").status_code == 401
+

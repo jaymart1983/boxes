@@ -25,6 +25,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
                 "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
             )
         # Allow inline styles for Svelte scoped CSS and print layouts; scripts remain self-only.
+        form_action = "" if request.url.path == "/authorize" else "; form-action 'self' https://accounts.google.com"
         csp = (
             "default-src 'self'; "
             "script-src 'self'; "
@@ -36,8 +37,8 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "worker-src 'self'; "
             "manifest-src 'self'; "
             "frame-ancestors 'none'; "
-            "base-uri 'self'; "
-            "form-action 'self' https://accounts.google.com"
+            "base-uri 'self'"
+            f"{form_action}"
         )
         response.headers.setdefault("Content-Security-Policy", csp)
         return response

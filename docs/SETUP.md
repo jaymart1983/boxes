@@ -81,27 +81,22 @@ cd /mnt/user/appdata/moving-management/ops
 
 ---
 
-## 6. Connect AI Clients via MCP (`/mcp`)
+## 6. Connect AI Clients via 1-Click MCP (`/mcp`)
 
-Open **Settings** (`/settings`) in the app:
+Point **Antigravity, Gemini, Claude, or any MCP OAuth 2.1 client** at:
 
-### Antigravity (Bearer Personal Access Token + Direct Video/Photo Uploads)
-1. Under **Personal Access Tokens**, create a token named `Antigravity` with `moving:read` + `moving:write`.
-2. Configure your MCP client to connect to `https://boxes.example.com/mcp` with header:
-   ```
-   Authorization: Bearer mm_pat_...
-   ```
-3. To upload a photo or walkthrough video into a box or storage wall:
-   - Call MCP tool `create_upload_ticket(target_scope="box", box_ref="42", media_kind="video", caption=..., transcript=..., visual_notes=...)`.
-   - `PUT` the file bytes directly to the returned single-use `upload_url`. The server automatically generates thumbnails and extracts video keyframes via `ffmpeg`.
+```
+https://boxes.example.com/mcp
+```
 
-### Gemini (OAuth 2.1)
-1. Under **OAuth 2.1 Clients**, click **Create OAuth Client** (e.g. `Gemini`) and copy the `client_id` and `client_secret`.
-2. Add a custom MCP connector pointing to `https://boxes.example.com/mcp` using OAuth 2.1 with that Client ID and Client Secret.
-3. When redirected to `/authorize`, sign in with Google (if prompted) and click **Approve**.
+1. Start the MCP connection in your AI app—it discovers `/.well-known/oauth-protected-resource/mcp`, registers a temporary pending client via RFC 7591 `POST /register`, and opens your browser.
+2. Sign in with Google (allowlisted household accounts only) and click **Approve & Connect**.
+3. Clicking **Approve & Connect** activates the connection and mints the OAuth keys automatically—no manual Client IDs or secrets needed.
+4. Manage or disconnect any connected AI app anytime in **Settings** (`/settings`). (Manual Bearer tokens and static OAuth clients remain available under **Settings → Advanced** for CLI scripts.)
 
-### Claude (Built-in CIMD OAuth 2.1)
-Claude's pinned Client ID Metadata Document (`https://claude.ai/oauth/mcp-oauth-client-metadata`) is supported out of the box—just point Claude at `https://boxes.example.com/mcp`.
+To upload a photo or walkthrough video into a box or storage wall via MCP:
+- Call `create_upload_ticket(target_scope="box", box_ref="42", media_kind="video", caption=..., transcript=..., visual_notes=...)`.
+- `PUT` the raw file bytes directly to the returned single-use `upload_url`. The server automatically generates thumbnails and extracts video keyframes via `ffmpeg`.
 
 ---
 

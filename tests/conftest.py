@@ -19,7 +19,7 @@ from moving.config import Settings
 from moving.main import create_app
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-MIGRATION_SQL = REPO_ROOT / "db" / "migrations" / "0001_initial.sql"
+MIGRATIONS_DIR = REPO_ROOT / "db" / "migrations"
 DEFAULT_TEST_DB = "postgres://moving:testpassword@127.0.0.1:5439/moving_test"
 
 
@@ -33,11 +33,11 @@ def _extract_up_sql(path: Path) -> str:
 @pytest.fixture(scope="session")
 def test_db_url() -> str:
     url = os.environ.get("TEST_DATABASE_URL") or DEFAULT_TEST_DB
-    up_sql = _extract_up_sql(MIGRATION_SQL)
     with psycopg.connect(url, autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
-            cur.execute(up_sql)
+            for migration in sorted(MIGRATIONS_DIR.glob("*.sql")):
+                cur.execute(_extract_up_sql(migration))
     return url
 
 
