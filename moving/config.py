@@ -97,7 +97,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
     default_web = Path(__file__).resolve().parent.parent / "web" / "build"
     web_dir = Path((src.get("WEB_DIR") or str(default_web)).strip()).resolve()
 
-    max_upload_mb = int((src.get("MAX_UPLOAD_MB") or "250").strip())
+    max_upload_mb = int((src.get("MAX_UPLOAD_MB") or "1024").strip())
     gemini_api_key = (src.get("GEMINI_API_KEY") or "").strip()
     gemini_model = (src.get("GEMINI_MODEL") or "gemini-2.5-flash").strip() or "gemini-2.5-flash"
     ai_auto_raw = (src.get("AI_AUTO_ANALYZE") or "1").strip().lower()

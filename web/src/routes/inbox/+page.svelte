@@ -7,6 +7,7 @@
 		type MediaAsset,
 		type StorageLocation
 	} from '$lib/api';
+	import { formatBytes, uploadMediaFile } from '$lib/upload';
 
 	const SHARE_CACHE = 'moving-share-inbox';
 
@@ -88,12 +89,22 @@
 				const file = new File([blob], fname, {
 					type: blob.type || fileRes.headers.get('Content-Type') || 'application/octet-stream'
 				});
-				const fd = new FormData();
-				fd.append('file', file);
-				fd.append('scope', 'inbox');
-				fd.append('auto_analyze', 'true');
-				if (note) fd.append('caption', note);
-				await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+				const prefix = count > 1 ? `Shared file ${i + 1}/${count}: ` : '';
+				await uploadMediaFile({
+					file,
+					scope: 'inbox',
+					caption: note,
+					autoAnalyze: true,
+					onProgress: (p) => {
+						if (p.phase === 'processing') {
+							statusMsg = `${prefix}Compressing & extracting video frames on server...`;
+						} else if (p.totalChunks && p.totalChunks > 1) {
+							statusMsg = `${prefix}Uploading ${formatBytes(p.loaded)} / ${formatBytes(p.total)} (${p.percent}% · chunk ${p.chunkIndex}/${p.totalChunks})`;
+						} else {
+							statusMsg = `${prefix}Uploading ${formatBytes(p.total)}...`;
+						}
+					}
+				});
 				uploaded += 1;
 			}
 			await caches.delete(SHARE_CACHE);

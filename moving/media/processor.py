@@ -174,6 +174,49 @@ def _extract_frame(ffmpeg_bin: str, video_path: Path, timestamp_sec: float, out_
     return proc.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 0
 
 
+ARCHIVAL_VIDEO_SHRINK_BYTES = 40 * 1024 * 1024
+
+
+def _transcode_archival_mp4(ffmpeg_bin: str, src_path: Path, dst_path: Path) -> bool:
+    """Shrink oversized raw phone videos (>40MB) into a crisp faststart MP4 for lean storage and quick playback."""
+    dst_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(src_path),
+                "-vf",
+                "scale='min(1280,iw)':-2",
+                "-r",
+                "30",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "26",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "96k",
+                "-movflags",
+                "+faststart",
+                str(dst_path),
+            ],
+            capture_output=True,
+            timeout=600,
+            check=False,
+        )
+        return proc.returncode == 0 and dst_path.is_file() and dst_path.stat().st_size > 0
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Archival video shrink failed, keeping original: %s", exc)
+        return False
+
+
 def process_video_file(
     storage: MediaStorage,
     src_path: Path,
@@ -181,15 +224,32 @@ def process_video_file(
     mime_type: str = "video/mp4",
     ext: str = "mp4",
 ) -> ProcessedVideo:
-    """Move/copy video into MEDIA_DIR and extract poster + evenly spaced keyframes via ffmpeg."""
+    """Store video into MEDIA_DIR (shrinking >40MB raw phone clips via ffmpeg) and extract keyframes."""
     storage.ensure_dirs()
-    orig_rel = storage.new_rel_path("originals", ext)
-    orig_full = storage.resolve_rel(orig_rel)
-    shutil.copyfile(src_path, orig_full)
-    byte_size = orig_full.stat().st_size
-
-    duration, width, height = _probe_video(orig_full)
     ffmpeg_bin = shutil.which("ffmpeg")
+    src_size = src_path.stat().st_size
+
+    saved_mime = mime_type or "video/mp4"
+    orig_rel: str | None = None
+    orig_full: Path | None = None
+
+    if ffmpeg_bin and src_size > ARCHIVAL_VIDEO_SHRINK_BYTES:
+        candidate_rel = storage.new_rel_path("originals", "mp4")
+        candidate_full = storage.resolve_rel(candidate_rel)
+        if _transcode_archival_mp4(ffmpeg_bin, src_path, candidate_full) and candidate_full.stat().st_size < src_size:
+            orig_rel = candidate_rel
+            orig_full = candidate_full
+            saved_mime = "video/mp4"
+        else:
+            storage.delete_rel(candidate_rel)
+
+    if orig_rel is None or orig_full is None:
+        orig_rel = storage.new_rel_path("originals", ext)
+        orig_full = storage.resolve_rel(orig_rel)
+        shutil.copyfile(src_path, orig_full)
+
+    byte_size = orig_full.stat().st_size
+    duration, width, height = _probe_video(orig_full)
     keyframes: list[ExtractedKeyframe] = []
     medium_rel: str | None = None
     thumb_rel: str | None = None
@@ -229,7 +289,7 @@ def process_video_file(
         rel_path=orig_rel,
         medium_path=medium_rel,
         thumb_path=thumb_rel,
-        mime_type=mime_type or "video/mp4",
+        mime_type=saved_mime,
         byte_size=byte_size,
         duration_sec=duration,
         width=width,

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { apiFetch, type DispositionItem } from '$lib/api';
+	import { formatBytes, uploadMediaFile } from '$lib/upload';
 
 	type Kind = 'donated' | 'sold' | 'trashed' | 'loose';
 
@@ -25,15 +26,24 @@
 		if (!fileList || fileList.length === 0) return;
 		uploading = true;
 		errorMsg = '';
-		uploadStatus = `Uploading ${fileList.length} ${kind} photo${fileList.length > 1 ? 's' : ''}...`;
+		uploadStatus = `Uploading ${fileList.length} ${kind} file${fileList.length > 1 ? 's' : ''}...`;
 		try {
 			for (let i = 0; i < fileList.length; i++) {
-				const fd = new FormData();
-				fd.append('file', fileList[i]);
-				fd.append('disposition', kind);
-				await apiFetch('/api/dispositions/snap', { method: 'POST', body: fd });
+				await uploadMediaFile({
+					file: fileList[i],
+					scope: 'disposition',
+					disposition: kind,
+					autoAnalyze: true,
+					onProgress: (p) => {
+						if (p.phase === 'processing') {
+							uploadStatus = `Processing ${kind} video on server...`;
+						} else if (p.totalChunks && p.totalChunks > 1) {
+							uploadStatus = `Uploading ${formatBytes(p.loaded)} / ${formatBytes(p.total)} (${p.percent}% · chunk ${p.chunkIndex}/${p.totalChunks})`;
+						}
+					}
+				});
 			}
-			uploadStatus = `Saved ${fileList.length} ${kind} photo${fileList.length > 1 ? 's' : ''}.`;
+			uploadStatus = `Saved ${fileList.length} ${kind} file${fileList.length > 1 ? 's' : ''}.`;
 			await load();
 		} catch (err) {
 			errorMsg = err instanceof Error ? err.message : 'Upload failed.';

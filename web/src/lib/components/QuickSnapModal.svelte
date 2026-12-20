@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { apiFetch, type AuthState, type StorageLocation } from '$lib/api';
+	import { formatBytes, uploadMediaFile, type UploadProgress } from '$lib/upload';
 
 	type SnapTarget = 'box' | 'location' | 'inbox' | 'donated' | 'sold';
 
@@ -27,6 +28,8 @@
 	let locations = $state<StorageLocation[]>([]);
 	let files = $state<FileList | null>(null);
 	let uploading = $state(false);
+	let progressLabel = $state('');
+	let progressPct = $state(0);
 	let errorMsg = $state('');
 	let okMsg = $state('');
 
@@ -38,6 +41,8 @@
 			caption = '';
 			visualNotes = '';
 			files = null;
+			progressLabel = '';
+			progressPct = 0;
 			errorMsg = '';
 			okMsg = '';
 			apiFetch<{ locations: StorageLocation[] }>('/api/locations')
@@ -59,24 +64,45 @@
 			return;
 		}
 		uploading = true;
+		progressLabel = '';
+		progressPct = 0;
 		errorMsg = '';
 		okMsg = '';
 		try {
-			for (let i = 0; i < files.length; i++) {
-				const fd = new FormData();
-				fd.append('file', files[i]);
+			const totalFiles = files.length;
+			for (let i = 0; i < totalFiles; i++) {
+				const f = files[i];
+				const prefix = totalFiles > 1 ? `File ${i + 1}/${totalFiles}: ` : '';
+				const onProgress = (p: UploadProgress) => {
+					progressPct = p.percent;
+					if (p.phase === 'processing') {
+						progressLabel = `${prefix}Compressing & extracting video frames on server...`;
+					} else if (p.totalChunks && p.totalChunks > 1) {
+						progressLabel = `${prefix}Uploading ${formatBytes(p.loaded)} / ${formatBytes(p.total)} (${p.percent}% · chunk ${p.chunkIndex}/${p.totalChunks})`;
+					} else {
+						progressLabel = `${prefix}Uploading ${formatBytes(p.total)}...`;
+					}
+				};
 				if (scope === 'donated' || scope === 'sold') {
-					fd.append('disposition', scope);
-					if (caption.trim()) fd.append('notes', caption.trim());
-					await apiFetch('/api/dispositions/snap', { method: 'POST', body: fd });
+					await uploadMediaFile({
+						file: f,
+						scope: 'disposition',
+						disposition: scope,
+						caption,
+						autoAnalyze,
+						onProgress
+					});
 				} else {
-					fd.append('scope', scope);
-					fd.append('auto_analyze', autoAnalyze ? 'true' : 'false');
-					if (scope === 'box' && boxRef.trim()) fd.append('box_ref', boxRef.trim());
-					if (scope === 'location' && locationId) fd.append('location_id', locationId);
-					if (caption.trim()) fd.append('caption', caption.trim());
-					if (visualNotes.trim()) fd.append('visual_notes', visualNotes.trim());
-					await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+					await uploadMediaFile({
+						file: f,
+						scope,
+						boxRef,
+						locationId: locationId ? Number(locationId) : null,
+						caption,
+						visualNotes,
+						autoAnalyze,
+						onProgress
+					});
 				}
 			}
 			okMsg =
@@ -91,6 +117,7 @@
 			errorMsg = err instanceof Error ? err.message : 'Upload failed.';
 		} finally {
 			uploading = false;
+			progressLabel = '';
 		}
 	}
 </script>
@@ -244,8 +271,17 @@
 					</label>
 				{/if}
 
+				{#if uploading && progressLabel}
+					<div class="progress-wrap">
+						<div class="progress-text">{progressLabel}</div>
+						<div class="progress-track">
+							<div class="progress-fill" style="width: {progressPct}%;"></div>
+						</div>
+					</div>
+				{/if}
+
 				<button class="btn btn-primary" type="submit" disabled={uploading}>
-					{uploading ? 'Uploading & processing...' : 'Upload'}
+					{uploading ? 'Uploading...' : 'Upload'}
 				</button>
 			</form>
 		</div>
@@ -272,5 +308,26 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.8rem;
+	}
+	.progress-wrap {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+	}
+	.progress-text {
+		font-size: 0.84rem;
+		color: var(--muted);
+		font-weight: 600;
+	}
+	.progress-track {
+		height: 8px;
+		border-radius: 999px;
+		background: var(--border);
+		overflow: hidden;
+	}
+	.progress-fill {
+		height: 100%;
+		background: var(--teal);
+		transition: width 0.2s ease;
 	}
 </style>

@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import re
+import shutil
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
-SUBDIRS = ("originals", "medium", "thumbs", "keyframes")
+SUBDIRS = ("originals", "medium", "thumbs", "keyframes", "chunks")
+_UPLOAD_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 
 
 class MediaStorage:
@@ -37,6 +41,25 @@ class MediaStorage:
         if candidate == self.root or self.root not in candidate.parents:
             raise ValueError("Path escapes MEDIA_DIR")
         return candidate
+
+    def chunk_session_dir(self, upload_id: str) -> Path:
+        if not _UPLOAD_ID_RE.fullmatch(upload_id):
+            raise ValueError("Invalid upload session ID")
+        return self.resolve_rel(f"chunks/{upload_id}")
+
+    def cleanup_stale_chunks(self, *, max_age_seconds: int = 6 * 3600) -> None:
+        chunks_root = self.root / "chunks"
+        if not chunks_root.is_dir():
+            return
+        cutoff = time.time() - max_age_seconds
+        for child in chunks_root.iterdir():
+            if not child.is_dir():
+                continue
+            try:
+                if child.stat().st_mtime < cutoff:
+                    shutil.rmtree(child, ignore_errors=True)
+            except OSError:
+                continue
 
     def delete_rel(self, rel_path: str | None) -> None:
         if not rel_path:

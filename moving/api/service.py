@@ -535,7 +535,76 @@ def store_local_media(
     with tempfile.NamedTemporaryFile(suffix=f".{ext}", delete=True) as tmp:
         tmp.write(raw_bytes)
         tmp.flush()
-        vproc = process_video_file(storage, Path(tmp.name), mime_type=mime_type or "video/mp4", ext=ext)
+        return store_local_media_from_path(
+            db,
+            storage,
+            src_path=Path(tmp.name),
+            filename=filename,
+            mime_type=mime_type,
+            media_kind="video",
+            scope=scope,
+            box_id=box_id,
+            location_id=location_id,
+            disposition_id=disposition_id,
+            caption=caption,
+            transcript=transcript,
+            visual_notes=visual_notes,
+            external_source=external_source,
+            external_id=external_id,
+            external_url=external_url,
+            user_id=user_id,
+        )
+
+
+def store_local_media_from_path(
+    db: Database,
+    storage: MediaStorage,
+    *,
+    src_path: Path,
+    filename: str,
+    mime_type: str,
+    media_kind: str,
+    scope: str,
+    box_id: int | None = None,
+    location_id: int | None = None,
+    disposition_id: int | None = None,
+    caption: str = "",
+    transcript: str = "",
+    visual_notes: str = "",
+    external_source: str | None = None,
+    external_id: str | None = None,
+    external_url: str | None = None,
+    user_id: int | None = None,
+) -> dict[str, Any]:
+    """Process and persist a photo or video directly from an on-disk file path (zero full-file RAM buffer for videos)."""
+    if scope not in VALID_SCOPES:
+        raise ValueError(f"Invalid scope: {scope}")
+    if media_kind not in ("photo", "video"):
+        raise ValueError(f"Invalid media_kind: {media_kind}")
+
+    if media_kind == "photo":
+        return store_local_media(
+            db,
+            storage,
+            raw_bytes=src_path.read_bytes(),
+            filename=filename,
+            mime_type=mime_type,
+            media_kind="photo",
+            scope=scope,
+            box_id=box_id,
+            location_id=location_id,
+            disposition_id=disposition_id,
+            caption=caption,
+            transcript=transcript,
+            visual_notes=visual_notes,
+            external_source=external_source,
+            external_id=external_id,
+            external_url=external_url,
+            user_id=user_id,
+        )
+
+    ext = Path(filename).suffix.lstrip(".").lower() or "mp4"
+    vproc = process_video_file(storage, src_path, mime_type=mime_type or "video/mp4", ext=ext)
 
     media_row = db.fetch_one(
         """
