@@ -22,7 +22,7 @@ from mcp.server.apps import Apps
 from mcp.server.mcpserver import MCPServer
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import ImageContent, TextContent
+from mcp.types import Icon, ImageContent, TextContent
 from psycopg.types.json import Jsonb
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -114,7 +114,16 @@ def _transport_security(public_origin: str) -> TransportSecuritySettings:
     )
 
 
-def build_mcp_server() -> MCPServer:
+def build_mcp_server(public_origin: str = "") -> MCPServer:
+    origin = public_origin.rstrip("/")
+    icons: list[Icon] | None = None
+    if origin:
+        icons = [
+            Icon(src=f"{origin}/icons/icon-512.png", mime_type="image/png", sizes=["512x512"]),
+            Icon(src=f"{origin}/icons/icon-192.png", mime_type="image/png", sizes=["192x192"]),
+            Icon(src=f"{origin}/icon.svg", mime_type="image/svg+xml", sizes=["any"]),
+        ]
+
     apps = Apps()
     apps.add_html_resource(
         BOX_CARD_URI,
@@ -180,6 +189,9 @@ def build_mcp_server() -> MCPServer:
     server = MCPServer(
         name="boxes",
         title="Boxes",
+        description="Household moving & storage box tracker with QR labels, AI video cataloging, and visual search.",
+        website_url=origin or None,
+        icons=icons,
         instructions=MCP_INSTRUCTIONS,
         version=__version__,
         extensions=[apps],
@@ -946,7 +958,7 @@ class McpEndpoint:
 
     @asynccontextmanager
     async def running(self, public_origin: str) -> AsyncIterator[None]:
-        server = build_mcp_server()
+        server = build_mcp_server(public_origin)
         server.streamable_http_app(
             streamable_http_path=cfg.MCP_PATH,
             json_response=True,

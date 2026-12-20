@@ -453,6 +453,9 @@ def test_mcp_apps_ui_resources_and_structured_outputs(authed_client: TestClient)
     init_result = init_resp.json()["result"]
     assert init_result["serverInfo"]["name"] == "boxes"
     assert init_result["serverInfo"]["title"] == "Boxes"
+    icon_srcs = [ic["src"] for ic in init_result["serverInfo"].get("icons", [])]
+    assert any(src.endswith("/icons/icon-512.png") for src in icon_srcs)
+    assert any(src.endswith("/icon.svg") for src in icon_srcs)
     caps = init_result["capabilities"]
     assert "io.modelcontextprotocol/ui" in caps.get("extensions", {})
 
