@@ -10,6 +10,9 @@ export interface AuthState {
 	authenticated: boolean;
 	google_enabled: boolean;
 	dev_login_enabled: boolean;
+	ai_enabled?: boolean;
+	ai_auto_analyze?: boolean;
+	ai_model?: string;
 	public_origin: string;
 	app_name: string;
 	user: AuthUser | null;
@@ -78,6 +81,10 @@ export interface MediaAsset {
 	caption: string;
 	transcript: string;
 	visual_notes: string;
+	ai_status?: 'none' | 'queued' | 'processing' | 'done' | 'error';
+	ai_summary?: string;
+	ai_error?: string;
+	ai_analyzed_at?: string | null;
 	captured_at: string | null;
 	created_at: string | null;
 	file_url: string | null;

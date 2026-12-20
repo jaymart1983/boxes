@@ -37,6 +37,13 @@ class Settings:
     dev_login_enabled: bool
     max_upload_bytes: int
     google_places_api_key: str = ""
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    ai_auto_analyze: bool = True
+
+    @property
+    def ai_enabled(self) -> bool:
+        return bool(self.gemini_api_key)
 
     @property
     def is_https(self) -> bool:
@@ -91,6 +98,11 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
     web_dir = Path((src.get("WEB_DIR") or str(default_web)).strip()).resolve()
 
     max_upload_mb = int((src.get("MAX_UPLOAD_MB") or "250").strip())
+    gemini_api_key = (src.get("GEMINI_API_KEY") or "").strip()
+    gemini_model = (src.get("GEMINI_MODEL") or "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    ai_auto_raw = (src.get("AI_AUTO_ANALYZE") or "1").strip().lower()
+    ai_auto_analyze = ai_auto_raw not in {"0", "false", "no", "off"}
+
     return Settings(
         database_url=database_url,
         public_origin=public_origin,
@@ -107,4 +119,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         dev_login_enabled=dev_login,
         max_upload_bytes=max_upload_mb * 1024 * 1024,
         google_places_api_key=(src.get("GOOGLE_PLACES_API_KEY") or "").strip(),
+        gemini_api_key=gemini_api_key,
+        gemini_model=gemini_model,
+        ai_auto_analyze=ai_auto_analyze,
     )

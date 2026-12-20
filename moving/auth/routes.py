@@ -110,6 +110,9 @@ def auth_me(
         "authenticated": user is not None,
         "google_enabled": bool(settings.google_client_id and settings.google_client_secret),
         "dev_login_enabled": settings.dev_login_enabled,
+        "ai_enabled": settings.ai_enabled,
+        "ai_auto_analyze": bool(settings.ai_enabled and settings.ai_auto_analyze),
+        "ai_model": settings.gemini_model if settings.ai_enabled else "",
         "public_origin": settings.public_origin,
         "app_name": settings.app_name,
         "user": None

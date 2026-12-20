@@ -1,8 +1,15 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { goto } from '$app/navigation';
-	import { apiFetch, formatBoxNumber, type BoxDetail, type BoxItem, type StorageLocation } from '$lib/api';
+	import {
+		apiFetch,
+		formatBoxNumber,
+		type AuthState,
+		type BoxDetail,
+		type BoxItem,
+		type StorageLocation
+	} from '$lib/api';
 	import { boxShareUrl } from '$lib/qr';
 	import QrSvg from '$lib/components/QrSvg.svelte';
 	import QuickSnapModal from '$lib/components/QuickSnapModal.svelte';
@@ -10,6 +17,7 @@
 	let refParam = $derived($page.params.ref ?? '');
 	let box = $state<BoxDetail | null>(null);
 	let locations = $state<StorageLocation[]>([]);
+	let aiEnabled = $state(false);
 	let loading = $state(true);
 	let errorMsg = $state('');
 	let okMsg = $state('');
@@ -38,33 +46,70 @@
 	let editItemColor = $state('');
 	let editItemQty = $state(1);
 	let savingItem = $state(false);
+	let analyzingMedia = $state<Record<number, boolean>>({});
+	let pollTimer: ReturnType<typeof setInterval> | null = null;
 
 	let snapOpen = $state(false);
 
-	async function loadBox() {
-		loading = true;
+	function syncPolling(b: BoxDetail | null) {
+		const active = Boolean(
+			b?.media?.some((m) => m.ai_status === 'queued' || m.ai_status === 'processing')
+		);
+		if (active && !pollTimer) {
+			pollTimer = setInterval(() => {
+				loadBox(true);
+			}, 3000);
+		} else if (!active && pollTimer) {
+			clearInterval(pollTimer);
+			pollTimer = null;
+		}
+	}
+
+	async function loadBox(silent = false) {
+		if (!silent) loading = true;
 		errorMsg = '';
 		try {
-			const [b, l] = await Promise.all([
+			const [me, b, l] = await Promise.all([
+				apiFetch<AuthState>('/api/auth/me'),
 				apiFetch<BoxDetail>(`/api/boxes/${encodeURIComponent(refParam)}`),
 				apiFetch<{ locations: StorageLocation[] }>('/api/locations')
 			]);
+			aiEnabled = Boolean(me.ai_enabled);
 			box = b;
 			locations = l.locations;
-			editBoxNumber = b.box_number !== null ? String(b.box_number) : '';
-			editTitle = b.title;
-			editRoom = b.category_room;
-			editStatus = b.status;
-			editLocId = b.location_id ? String(b.location_id) : '';
-			editPos = b.position_hint;
-			editNotes = b.notes;
-			editFragile = b.is_fragile;
-			editPriority = b.is_priority;
+			if (!silent) {
+				editBoxNumber = b.box_number !== null ? String(b.box_number) : '';
+				editTitle = b.title;
+				editRoom = b.category_room;
+				editStatus = b.status;
+				editLocId = b.location_id ? String(b.location_id) : '';
+				editPos = b.position_hint;
+				editNotes = b.notes;
+				editFragile = b.is_fragile;
+				editPriority = b.is_priority;
+			}
+			syncPolling(b);
 		} catch (err) {
 			errorMsg = err instanceof Error ? err.message : 'Box not found.';
 			box = null;
+			syncPolling(null);
 		} finally {
-			loading = false;
+			if (!silent) loading = false;
+		}
+	}
+
+	async function analyzeMedia(mediaId: number) {
+		analyzingMedia = { ...analyzingMedia, [mediaId]: true };
+		errorMsg = '';
+		okMsg = '';
+		try {
+			await apiFetch(`/api/media/${mediaId}/analyze`, { method: 'POST' });
+			okMsg = 'AI is analyzing this photo/video — items and transcript will appear automatically.';
+			await loadBox(true);
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Could not start AI analysis.';
+		} finally {
+			analyzingMedia = { ...analyzingMedia, [mediaId]: false };
 		}
 	}
 
@@ -198,7 +243,16 @@
 		okMsg = 'Box link copied.';
 	}
 
-	onMount(loadBox);
+	onMount(() => {
+		loadBox();
+	});
+
+	onDestroy(() => {
+		if (pollTimer) {
+			clearInterval(pollTimer);
+			pollTimer = null;
+		}
+	});
 </script>
 
 {#if loading}
@@ -401,7 +455,7 @@
 							</a>
 						{/if}
 
-						<div class="row" style="margin-top:.5rem;">
+						<div class="row" style="margin-top:.5rem; gap:.35rem;">
 							<span class="badge">{m.media_kind}</span>
 							{#if m.duration_sec}
 								<span class="badge">{Math.round(m.duration_sec)}s</span>
@@ -409,10 +463,35 @@
 							{#if m.external_source}
 								<span class="badge badge-amber">{m.external_source}</span>
 							{/if}
+							{#if m.ai_status === 'queued' || m.ai_status === 'processing'}
+								<span class="badge badge-amber">
+									{m.ai_status === 'processing' ? 'AI watching...' : 'AI queued...'}
+								</span>
+							{:else if m.ai_status === 'done'}
+								<span class="badge badge-teal">AI done</span>
+							{:else if m.ai_status === 'error'}
+								<span class="badge badge-red">AI error</span>
+							{/if}
 							<div class="spacer"></div>
+							{#if aiEnabled && m.storage_mode === 'local'}
+								<button
+									class="btn btn-sm"
+									type="button"
+									disabled={analyzingMedia[m.id] || m.ai_status === 'queued' || m.ai_status === 'processing'}
+									onclick={() => analyzeMedia(m.id)}
+								>
+									{m.ai_status === 'done' ? 'Re-analyze' : 'Analyze AI'}
+								</button>
+							{/if}
 							<button class="btn btn-sm btn-danger" type="button" onclick={() => deleteMedia(m.id)}>Delete</button>
 						</div>
 
+						{#if m.ai_summary}
+							<p style="margin:.4rem 0 0; font-size:.86rem; color:var(--teal); font-weight:600;">{m.ai_summary}</p>
+						{/if}
+						{#if m.ai_error}
+							<p style="margin:.4rem 0 0; font-size:.84rem; color:#b91c1c;">{m.ai_error}</p>
+						{/if}
 						{#if m.caption}<p style="margin:.4rem 0 0; font-weight:600;">{m.caption}</p>{/if}
 						{#if m.transcript}
 							<p class="muted" style="margin:.35rem 0 0; font-size:.86rem;">

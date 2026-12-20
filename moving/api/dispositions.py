@@ -172,6 +172,19 @@ async def snap_disposition_media(
         db.execute("DELETE FROM disposition_item WHERE id = %s", (disp_id,))
         raise HTTPException(status_code=400, detail=f"Could not process uploaded media: {exc}") from exc
 
+    if settings.ai_enabled and settings.ai_auto_analyze:
+        from moving.media.analyzer import enqueue_media_analysis
+
+        if enqueue_media_analysis(
+            executor=getattr(request.app.state, "ai_executor", None),
+            db=db,
+            storage=_get_storage(request),
+            settings=settings,
+            media_id=int(saved_media["id"]),
+            user_id=user.user_id,
+        ):
+            saved_media["ai_status"] = "queued"
+
     return {
         "disposition": {
             "id": disp_id,

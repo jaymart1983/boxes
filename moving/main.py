@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import AsyncIterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -32,7 +33,18 @@ IMMUTABLE_CACHE = "public, max-age=31536000, immutable"
 class SpaStaticFiles(StaticFiles):
     """Serve SvelteKit static build with SPA fallback for client routes."""
 
-    _NO_FALLBACK = ("api", "auth", "_app", ".well-known", "mcp", "authorize", "token", "register", "healthz")
+    _NO_FALLBACK = (
+        "api",
+        "auth",
+        "_app",
+        ".well-known",
+        "mcp",
+        "authorize",
+        "token",
+        "register",
+        "healthz",
+        "share-target",
+    )
 
     def __init__(self, *args: object, app_name: str, app_short_name: str, **kwargs: object) -> None:
         super().__init__(*args, **kwargs)  # type: ignore[arg-type]
@@ -93,16 +105,19 @@ def create_app(
         db.open()
         storage = MediaStorage(cfg.media_dir)
         storage.ensure_dirs()
+        ai_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="moving-ai")
 
         app.state.settings = cfg
         app.state.db = db
         app.state.media_storage = storage
         app.state.oidc_client = oidc_client or GoogleOidcClient(cfg)
+        app.state.ai_executor = ai_executor
 
         try:
             async with mcp_endpoint.running(cfg.public_origin):
                 yield
         finally:
+            ai_executor.shutdown(wait=False, cancel_futures=False)
             db.close()
 
     app = FastAPI(
@@ -126,6 +141,7 @@ def create_app(
     app.include_router(boxes.router)
     app.include_router(dispositions.router)
     app.include_router(media.router)
+    app.include_router(media.share_router)
     app.include_router(uploads.router)
     app.include_router(search.router)
     app.router.routes.append(mcp_endpoint.route())

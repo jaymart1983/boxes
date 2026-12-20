@@ -913,6 +913,26 @@ def build_mcp_server() -> MCPServer:
             "updated_at": row["updated_at"].isoformat(),
         }
 
+    @server.tool()
+    def analyze_media(media_id: int) -> dict[str, Any]:
+        """Run server-side Gemini multimodal analysis on a stored video or photo (watches full video + listens to audio narration, reads box numbers, catalogs items, and saves transcript + visual notes)."""
+        ctx = _ctx(write=True)
+        if not ctx.settings.ai_enabled:
+            return {"error": "Server-side AI analysis is not enabled (GEMINI_API_KEY not configured)."}
+        from moving.media.analyzer import AnalysisError, analyze_media_asset
+
+        try:
+            updated = analyze_media_asset(
+                ctx.db,
+                ctx.storage,
+                ctx.settings,
+                media_id,
+                user_id=ctx.caller.user_id,
+            )
+            return {"ok": True, "media": updated}
+        except AnalysisError as exc:
+            return {"error": str(exc)}
+
     return server
 
 

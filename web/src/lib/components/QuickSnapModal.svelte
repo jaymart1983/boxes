@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { apiFetch, type StorageLocation } from '$lib/api';
+	import { apiFetch, type AuthState, type StorageLocation } from '$lib/api';
 
 	type SnapTarget = 'box' | 'location' | 'inbox' | 'donated' | 'sold';
 
@@ -22,6 +22,8 @@
 	let locationId = $state<string>('');
 	let caption = $state('');
 	let visualNotes = $state('');
+	let autoAnalyze = $state(true);
+	let aiEnabled = $state(false);
 	let locations = $state<StorageLocation[]>([]);
 	let files = $state<FileList | null>(null);
 	let uploading = $state(false);
@@ -40,6 +42,12 @@
 			okMsg = '';
 			apiFetch<{ locations: StorageLocation[] }>('/api/locations')
 				.then((r) => (locations = r.locations))
+				.catch(() => {});
+			apiFetch<AuthState>('/api/auth/me')
+				.then((me) => {
+					aiEnabled = Boolean(me.ai_enabled);
+					autoAnalyze = Boolean(me.ai_auto_analyze ?? me.ai_enabled);
+				})
 				.catch(() => {});
 		}
 	});
@@ -63,6 +71,7 @@
 					await apiFetch('/api/dispositions/snap', { method: 'POST', body: fd });
 				} else {
 					fd.append('scope', scope);
+					fd.append('auto_analyze', autoAnalyze ? 'true' : 'false');
 					if (scope === 'box' && boxRef.trim()) fd.append('box_ref', boxRef.trim());
 					if (scope === 'location' && locationId) fd.append('location_id', locationId);
 					if (caption.trim()) fd.append('caption', caption.trim());
@@ -70,11 +79,14 @@
 					await apiFetch('/api/media/upload', { method: 'POST', body: fd });
 				}
 			}
-			okMsg = `Uploaded ${files.length} file${files.length > 1 ? 's' : ''}.`;
+			okMsg =
+				aiEnabled && autoAnalyze
+					? `Uploaded ${files.length} file${files.length > 1 ? 's' : ''} — AI is watching & cataloging in the background.`
+					: `Uploaded ${files.length} file${files.length > 1 ? 's' : ''}.`;
 			onUploaded?.();
 			setTimeout(() => {
 				open = false;
-			}, 600);
+			}, 750);
 		} catch (err) {
 			errorMsg = err instanceof Error ? err.message : 'Upload failed.';
 		} finally {
@@ -223,6 +235,13 @@
 							placeholder="Anything notable not obvious in the shot..."
 						></textarea>
 					</div>
+				{/if}
+
+				{#if aiEnabled && scope !== 'donated' && scope !== 'sold'}
+					<label class="row" style="font-size:.88rem; cursor:pointer; gap:.45rem;">
+						<input type="checkbox" bind:checked={autoAnalyze} />
+						<span>Auto-analyze with AI (watches video, listens to narration &amp; catalogs items)</span>
+					</label>
 				{/if}
 
 				<button class="btn btn-primary" type="submit" disabled={uploading}>

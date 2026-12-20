@@ -5,21 +5,27 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from moving.api import service
-from moving.auth.deps import get_db, get_settings, require_csrf, require_user
+from moving.auth.deps import get_db, get_optional_user, get_settings, require_csrf, require_user
 from moving.auth.sessions import UserSession
 from moving.config import Settings
 from moving.db import Database
+from moving.media.analyzer import AnalysisError, analyze_media_asset, enqueue_media_analysis
 from moving.media.storage import MediaStorage
 
 router = APIRouter(prefix="/api/media", tags=["media"])
+share_router = APIRouter(tags=["share"])
 
 
 def _get_storage(request: Request) -> MediaStorage:
     return request.app.state.media_storage
+
+
+def _get_executor(request: Request):
+    return getattr(request.app.state, "ai_executor", None)
 
 
 class MediaUpdate(BaseModel):
@@ -102,6 +108,7 @@ async def upload_media(
     caption: str = Form(default=""),
     transcript: str = Form(default=""),
     visual_notes: str = Form(default=""),
+    auto_analyze: bool = Form(default=True),
     db: Database = Depends(get_db),
     settings: Settings = Depends(get_settings),
     user: UserSession = Depends(require_csrf),
@@ -149,7 +156,116 @@ async def upload_media(
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=400, detail=f"Could not process uploaded media: {exc}") from exc
 
+    if auto_analyze and settings.ai_enabled and settings.ai_auto_analyze:
+        if enqueue_media_analysis(
+            executor=_get_executor(request),
+            db=db,
+            storage=_get_storage(request),
+            settings=settings,
+            media_id=int(saved["id"]),
+            user_id=user.user_id,
+        ):
+            saved["ai_status"] = "queued"
+
     return {"media": saved}
+
+
+@router.post("/{media_id}/analyze")
+def trigger_media_analysis(
+    media_id: int,
+    request: Request,
+    wait: bool = Query(default=False),
+    db: Database = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    user: UserSession = Depends(require_csrf),
+) -> dict[str, Any]:
+    """Run (or queue) server-side Gemini multimodal analysis for a photo or video."""
+    if not settings.ai_enabled:
+        raise HTTPException(
+            status_code=400,
+            detail="AI analysis is not configured yet (set GEMINI_API_KEY in the server environment).",
+        )
+    existing = db.fetch_one("SELECT id FROM media_asset WHERE id = %s", (media_id,))
+    if not existing:
+        raise HTTPException(status_code=404, detail="Media not found.")
+
+    if wait:
+        try:
+            updated = analyze_media_asset(
+                db,
+                _get_storage(request),
+                settings,
+                media_id,
+                user_id=user.user_id,
+            )
+        except AnalysisError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        return {"media": updated}
+
+    enqueue_media_analysis(
+        executor=_get_executor(request),
+        db=db,
+        storage=_get_storage(request),
+        settings=settings,
+        media_id=media_id,
+        user_id=user.user_id,
+    )
+    return {"queued": True, "media_id": media_id, "ai_status": "queued"}
+
+
+@share_router.post("/share-target")
+async def pwa_share_target_fallback(
+    request: Request,
+    media: list[UploadFile] = File(default=[]),
+    title: str = Form(default=""),
+    text: str = Form(default=""),
+    db: Database = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    user: UserSession | None = Depends(get_optional_user),
+) -> RedirectResponse:
+    """Server-side fallback for PWA Web Share Target POSTs when the Service Worker is not yet active."""
+    if user is None:
+        return RedirectResponse(url="/inbox", status_code=status.HTTP_303_SEE_OTHER)
+
+    note = " ".join(p.strip() for p in (title, text) if p and p.strip())[:500]
+    uploaded = 0
+    for f in media[:12]:
+        raw = await f.read()
+        if not raw or len(raw) > settings.max_upload_bytes:
+            continue
+        ctype = (f.content_type or "").lower()
+        fname = f.filename or "shared_upload"
+        is_video = ctype.startswith("video/") or fname.lower().endswith((".mp4", ".mov", ".webm", ".m4v", ".mkv"))
+        try:
+            saved = service.store_local_media(
+                db,
+                _get_storage(request),
+                raw_bytes=raw,
+                filename=fname,
+                mime_type=ctype or ("video/mp4" if is_video else "image/jpeg"),
+                media_kind="video" if is_video else "photo",
+                scope="inbox",
+                caption=note,
+                user_id=user.user_id,
+            )
+            uploaded += 1
+            if settings.ai_enabled and settings.ai_auto_analyze:
+                enqueue_media_analysis(
+                    executor=_get_executor(request),
+                    db=db,
+                    storage=_get_storage(request),
+                    settings=settings,
+                    media_id=int(saved["id"]),
+                    user_id=user.user_id,
+                )
+        except Exception as exc:  # noqa: BLE001
+            import logging
+
+            logging.getLogger("moving.media").warning("Share target file skipped: %s", exc)
+            continue
+
+    target = f"/inbox?uploaded={uploaded}" if uploaded else "/inbox"
+    return RedirectResponse(url=target, status_code=status.HTTP_303_SEE_OTHER)
 
 
 @router.patch("/{media_id}")

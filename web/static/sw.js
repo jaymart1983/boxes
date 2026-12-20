@@ -1,4 +1,5 @@
-const CACHE_NAME = 'moving-shell-v1';
+const CACHE_NAME = 'moving-shell-v2';
+const SHARE_CACHE = 'moving-share-inbox';
 const SHELL_URLS = ['/', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {
@@ -15,17 +16,64 @@ self.addEventListener('activate', (event) => {
 		caches
 			.keys()
 			.then((keys) =>
-				Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+				Promise.all(
+					keys
+						.filter((k) => k !== CACHE_NAME && k !== SHARE_CACHE)
+						.map((k) => caches.delete(k))
+				)
 			)
 			.then(() => self.clients.claim())
 	);
 });
 
+async function handleShareTarget(request) {
+	try {
+		const formData = await request.formData();
+		const title = String(formData.get('title') || '').trim();
+		const text = String(formData.get('text') || '').trim();
+		const note = [title, text].filter(Boolean).join(' ').slice(0, 500);
+		const files = formData
+			.getAll('media')
+			.filter((entry) => entry && typeof entry === 'object' && 'arrayBuffer' in entry && entry.size > 0);
+
+		const cache = await caches.open(SHARE_CACHE);
+		// Clear any stale entries before storing the new share batch
+		const oldKeys = await cache.keys();
+		await Promise.all(oldKeys.map((k) => cache.delete(k)));
+
+		for (let i = 0; i < files.length; i++) {
+			const file = files[i];
+			const headers = new Headers();
+			headers.set('Content-Type', file.type || 'application/octet-stream');
+			headers.set('X-Share-Filename', encodeURIComponent(file.name || `shared-${i}`));
+			await cache.put(`/__shared__/file-${i}`, new Response(file, { headers }));
+		}
+		await cache.put(
+			'/__shared__/meta.json',
+			new Response(JSON.stringify({ count: files.length, note }), {
+				headers: { 'Content-Type': 'application/json' }
+			})
+		);
+	} catch (_) {
+		// Fall through to /inbox so the user still lands inside the app
+	}
+	return Response.redirect('/inbox?shared=1', 303);
+}
+
 self.addEventListener('fetch', (event) => {
 	const req = event.request;
-	if (req.method !== 'GET') return;
 	const url = new URL(req.url);
 	if (url.origin !== self.location.origin) return;
+
+	// Intercept Android PWA Web Share Target POSTs and hand off files via CacheStorage
+	// so the resulting GET /inbox?shared=1 carries SameSite=Lax session cookies cleanly.
+	if (req.method === 'POST' && url.pathname === '/share-target') {
+		event.respondWith(handleShareTarget(req));
+		return;
+	}
+
+	if (req.method !== 'GET') return;
+
 	// Never intercept auth, OAuth, MCP, or API traffic
 	if (
 		url.pathname.startsWith('/api/') ||
