@@ -1,6 +1,6 @@
 <script lang="ts">
 	import '../app.css';
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { apiFetch, type AuthState } from '$lib/api';
 	import QuickSnapModal from '$lib/components/QuickSnapModal.svelte';
@@ -12,11 +12,30 @@
 	let devEmail = $state('dev@example.com');
 	let devErr = $state('');
 	let snapOpen = $state(false);
+	let activeAiCount = $state(0);
+	let errorAiCount = $state(0);
+	let badgeTimer: ReturnType<typeof setInterval> | null = null;
+
+	async function refreshProgressBadge() {
+		if (!auth?.authenticated) return;
+		try {
+			const res = await apiFetch<{ counts: { active: number; error: number } }>(
+				'/api/media/progress?limit=1'
+			);
+			activeAiCount = res.counts.active;
+			errorAiCount = res.counts.error;
+		} catch {
+			// ignore transient network errors
+		}
+	}
 
 	async function loadAuth() {
 		loading = true;
 		try {
 			auth = await apiFetch<AuthState>('/api/auth/me');
+			if (auth?.authenticated) {
+				refreshProgressBadge();
+			}
 		} catch {
 			auth = null;
 		} finally {
@@ -40,8 +59,16 @@
 
 	onMount(() => {
 		loadAuth();
+		badgeTimer = setInterval(refreshProgressBadge, 6000);
 		if ('serviceWorker' in navigator) {
 			navigator.serviceWorker.register('/sw.js').catch(() => {});
+		}
+	});
+
+	onDestroy(() => {
+		if (badgeTimer) {
+			clearInterval(badgeTimer);
+			badgeTimer = null;
 		}
 	});
 
@@ -99,6 +126,14 @@
 			<nav class="desktop-nav">
 				<a href="/" class:active={currentPath === '/'}>Boxes</a>
 				<a href="/locations" class:active={currentPath.startsWith('/locations')}>Locations</a>
+				<a href="/progress" class:active={currentPath.startsWith('/progress')}>
+					Progress
+					{#if activeAiCount > 0}
+						<span class="nav-pill nav-pill-amber">{activeAiCount}</span>
+					{:else if errorAiCount > 0}
+						<span class="nav-pill nav-pill-red">{errorAiCount}</span>
+					{/if}
+				</a>
 				<a href="/dispositions" class:active={currentPath.startsWith('/dispositions')}>Donated / Sold</a>
 				<a href="/labels" class:active={currentPath.startsWith('/labels')}>Labels</a>
 				<a href="/settings" class:active={currentPath.startsWith('/settings')}>Settings</a>
@@ -118,11 +153,18 @@
 		<a href="/" class:active={currentPath === '/'}>Boxes</a>
 		<a href="/locations" class:active={currentPath.startsWith('/locations')}>Locations</a>
 		<button type="button" class="snap-pill" onclick={() => (snapOpen = true)}>+ Snap</button>
-		<a href="/dispositions" class:active={currentPath.startsWith('/dispositions')}>Donated</a>
+		<a href="/progress" class:active={currentPath.startsWith('/progress')}>
+			Progress
+			{#if activeAiCount > 0}
+				<span class="nav-pill nav-pill-amber">{activeAiCount}</span>
+			{:else if errorAiCount > 0}
+				<span class="nav-pill nav-pill-red">{errorAiCount}</span>
+			{/if}
+		</a>
 		<a href="/settings" class:active={currentPath.startsWith('/settings')}>More</a>
 	</nav>
 
-	<QuickSnapModal bind:open={snapOpen} />
+	<QuickSnapModal bind:open={snapOpen} onUploaded={refreshProgressBadge} />
 {/if}
 
 <style>
@@ -234,6 +276,27 @@
 		font-weight: 800;
 		font-size: 0.82rem;
 		cursor: pointer;
+	}
+	.nav-pill {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 18px;
+		height: 18px;
+		padding: 0 5px;
+		border-radius: 999px;
+		font-size: 0.7rem;
+		font-weight: 800;
+		margin-left: 4px;
+		vertical-align: middle;
+	}
+	.nav-pill-amber {
+		background: var(--amber);
+		color: #ffffff;
+	}
+	.nav-pill-red {
+		background: #b91c1c;
+		color: #ffffff;
 	}
 	@media (min-width: 768px) {
 		.mobile-nav {

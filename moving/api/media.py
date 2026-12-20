@@ -133,6 +133,109 @@ def list_media(
     return {"media": out}
 
 
+@router.get("/progress")
+def get_ai_progress(
+    limit: int = Query(default=60, ge=1, le=200),
+    db: Database = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _user: UserSession = Depends(require_user),
+) -> dict[str, Any]:
+    """Return live AI evaluation counts and recent video/photo processing jobs for the Progress tab."""
+    count_rows = db.fetch_all(
+        """
+        SELECT ai_status, count(*) AS cnt
+        FROM media_asset
+        WHERE storage_mode = 'local'
+        GROUP BY ai_status
+        """
+    )
+    counts = {"none": 0, "queued": 0, "processing": 0, "done": 0, "error": 0}
+    for r in count_rows:
+        st = str(r["ai_status"] or "none")
+        if st in counts:
+            counts[st] = int(r["cnt"])
+    active = counts["queued"] + counts["processing"]
+    total = sum(counts.values())
+
+    rows = db.fetch_all(
+        """
+        SELECT m.*, b.box_number, b.short_code, b.title AS box_title
+        FROM media_asset m
+        LEFT JOIN box b ON b.id = m.box_id
+        WHERE m.storage_mode = 'local'
+        ORDER BY
+            CASE m.ai_status
+                WHEN 'processing' THEN 0
+                WHEN 'queued' THEN 1
+                WHEN 'error' THEN 2
+                ELSE 3
+            END ASC,
+            m.created_at DESC,
+            m.id DESC
+        LIMIT %s
+        """,
+        (limit,),
+    )
+    items = []
+    for r in rows:
+        item = service.format_media_row(r)
+        item["box_number"] = r["box_number"]
+        item["box_short_code"] = r["short_code"]
+        item["box_title"] = r["box_title"] or ""
+        items.append(item)
+
+    return {
+        "ai_enabled": settings.ai_enabled,
+        "ai_model": settings.gemini_model if settings.ai_enabled else "",
+        "counts": {
+            "active": active,
+            "queued": counts["queued"],
+            "processing": counts["processing"],
+            "done": counts["done"],
+            "error": counts["error"],
+            "pending": counts["none"],
+            "total": total,
+        },
+        "items": items,
+    }
+
+
+@router.post("/analyze-pending")
+def analyze_pending_media(
+    request: Request,
+    db: Database = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    user: UserSession = Depends(require_csrf),
+) -> dict[str, Any]:
+    """Queue AI evaluation for all failed or unanalyzed local photos/videos."""
+    if not settings.ai_enabled:
+        raise HTTPException(
+            status_code=400,
+            detail="AI analysis is not configured yet (set GEMINI_API_KEY in the server environment).",
+        )
+    rows = db.fetch_all(
+        """
+        SELECT id FROM media_asset
+        WHERE storage_mode = 'local' AND ai_status IN ('error', 'none')
+        ORDER BY created_at DESC
+        LIMIT 25
+        """
+    )
+    queued_ids: list[int] = []
+    for r in rows:
+        mid = int(r["id"])
+        if enqueue_media_analysis(
+            executor=_get_executor(request),
+            db=db,
+            storage=_get_storage(request),
+            settings=settings,
+            media_id=mid,
+            user_id=user.user_id,
+        ):
+            queued_ids.append(mid)
+    return {"queued_count": len(queued_ids), "media_ids": queued_ids}
+
+
 @router.post("/upload", status_code=status.HTTP_201_CREATED)
 async def upload_media(
     request: Request,

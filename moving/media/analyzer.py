@@ -315,6 +315,19 @@ def _extract_json_object(raw_text: str) -> dict[str, Any]:
     return parsed
 
 
+def _format_gemini_error(status_code: int, raw_body: str, action: str) -> str:
+    try:
+        parsed = json.loads(raw_body)
+        if isinstance(parsed, dict):
+            err = parsed.get("error")
+            msg = str(err.get("message") if isinstance(err, dict) else "").strip()
+            if msg:
+                return f"{action} ({status_code}): {msg[:260]}"
+    except ValueError:
+        log.debug("Non-JSON Gemini error response (%s)", status_code)
+    return f"{action} ({status_code}): {raw_body.strip()[:220]}"
+
+
 def call_gemini_for_media(
     *,
     settings: Settings,
@@ -322,6 +335,7 @@ def call_gemini_for_media(
     mime_type: str,
     prompt: str,
     http_client: httpx.Client | None = None,
+    on_stage: Any | None = None,
 ) -> dict[str, Any]:
     """Send photo or video to Gemini generateContent and parse the structured JSON reply."""
     if not settings.gemini_api_key:
@@ -333,6 +347,8 @@ def call_gemini_for_media(
     try:
         size = file_path.stat().st_size
         if size <= INLINE_MAX_BYTES:
+            if on_stage:
+                on_stage("Sending media to Gemini AI...")
             media_part: dict[str, Any] = {
                 "inlineData": {
                     "mimeType": mime_type,
@@ -340,6 +356,8 @@ def call_gemini_for_media(
                 }
             }
         else:
+            if on_stage:
+                on_stage("Uploading video to Gemini Files API...")
             uploaded_file_name, file_uri = _upload_gemini_file(
                 client,
                 api_key=settings.gemini_api_key,
@@ -353,6 +371,14 @@ def call_gemini_for_media(
                     "fileUri": file_uri,
                 }
             }
+
+        if on_stage:
+            is_vid = mime_type.startswith("video/")
+            on_stage(
+                "Gemini is watching video & listening to narration..."
+                if is_vid
+                else "Gemini is inspecting photo & reading labels..."
+            )
 
         # Place text prompt AFTER media part per Gemini multimodal best practices
         body = {
@@ -377,14 +403,18 @@ def call_gemini_for_media(
             timeout=180.0,
         )
         if resp.status_code >= 400:
-            raise AnalysisError(f"Gemini generateContent failed ({resp.status_code}): {resp.text[:240]}")
+            raise AnalysisError(_format_gemini_error(resp.status_code, resp.text, "Gemini AI error"))
 
         payload = resp.json() or {}
         candidates = payload.get("candidates") or []
         if not candidates:
             raise AnalysisError("Gemini returned no candidates for this media.")
         parts = ((candidates[0].get("content") or {}).get("parts")) or []
-        text_chunks = [str(p.get("text") or "") for p in parts if isinstance(p, dict) and p.get("text")]
+        text_chunks = [
+            str(p.get("text") or "")
+            for p in parts
+            if isinstance(p, dict) and p.get("text") and not p.get("thought")
+        ]
         if not text_chunks:
             raise AnalysisError("Gemini returned an empty response.")
         return _extract_json_object("\n".join(text_chunks))
@@ -653,9 +683,15 @@ def analyze_media_asset(
     if not media:
         raise AnalysisError(f"Media {media_id} not found.")
 
-    db.execute(
-        "UPDATE media_asset SET ai_status = 'processing', ai_error = '' WHERE id = %s",
-        (media_id,),
+    def _set_stage(msg: str) -> None:
+        db.execute(
+            "UPDATE media_asset SET ai_status = 'processing', ai_summary = %s, ai_error = '' WHERE id = %s",
+            (msg[:400], media_id),
+        )
+
+    is_video = str(media["media_kind"]) == "video"
+    _set_stage(
+        "Preparing compact video proxy for AI..." if is_video else "Preparing photo for AI..."
     )
 
     tmp_dir: Path | None = None
@@ -681,13 +717,15 @@ def analyze_media_asset(
             mime_type=mime_type,
             prompt=prompt,
             http_client=http_client,
+            on_stage=_set_stage,
         )
+        _set_stage("Saving box, items, transcript & visual notes...")
         return apply_analysis_to_media(db, media_id, parsed, user_id=user_id)
     except Exception as exc:  # noqa: BLE001
         err_text = str(exc).strip()[:400] or "AI analysis failed."
         log.warning("AI analysis failed for media %s: %s", media_id, err_text)
         db.execute(
-            "UPDATE media_asset SET ai_status = 'error', ai_error = %s WHERE id = %s",
+            "UPDATE media_asset SET ai_status = 'error', ai_summary = '', ai_error = %s WHERE id = %s",
             (err_text, media_id),
         )
         raise AnalysisError(err_text) from exc
@@ -710,7 +748,7 @@ def enqueue_media_analysis(
         return False
 
     db.execute(
-        "UPDATE media_asset SET ai_status = 'queued', ai_error = '' WHERE id = %s",
+        "UPDATE media_asset SET ai_status = 'queued', ai_summary = 'Queued for AI analysis...', ai_error = '' WHERE id = %s",
         (media_id,),
     )
 

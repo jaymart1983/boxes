@@ -150,6 +150,10 @@ def test_ai_video_analysis_auto_catalogs_box_and_deduplicates(authed_client: Tes
     assert box_after["title"] == "My Custom Kitchen Box"
     assert len(box_after["items"]) == 2
 
+    prog = authed_client.get("/api/media/progress").json()
+    assert prog["counts"]["done"] >= 1
+    assert any(it["box_number"] == 14 and it["ai_status"] == "done" for it in prog["items"])
+
 
 def test_ai_analysis_labels_snapped_disposition_and_share_target_fallback(authed_client: TestClient) -> None:
     jpg = make_test_jpeg(color=(160, 110, 60))

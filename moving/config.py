@@ -38,7 +38,7 @@ class Settings:
     max_upload_bytes: int
     google_places_api_key: str = ""
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     ai_auto_analyze: bool = True
 
     @property
@@ -99,7 +99,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
 
     max_upload_mb = int((src.get("MAX_UPLOAD_MB") or "1024").strip())
     gemini_api_key = (src.get("GEMINI_API_KEY") or "").strip()
-    gemini_model = (src.get("GEMINI_MODEL") or "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    gemini_model = (src.get("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
     ai_auto_raw = (src.get("AI_AUTO_ANALYZE") or "1").strip().lower()
     ai_auto_analyze = ai_auto_raw not in {"0", "false", "no", "off"}
 
