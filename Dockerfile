@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Multi-stage hardened container for Moving Management (FastAPI + SvelteKit PWA + MCP + ffmpeg + cloudflared).
+# Multi-stage hardened container for Boxes (FastAPI + SvelteKit PWA + MCP + ffmpeg + cloudflared).
 
 ARG PYTHON_IMAGE=python:3.12-slim-bookworm
 ARG NODE_IMAGE=node:22-bookworm-slim

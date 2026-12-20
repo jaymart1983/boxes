@@ -146,7 +146,7 @@ def _build_prompt(
     box_hint = f"Box #{existing_box_number}" if existing_box_number is not None else "unknown (read or listen for it)"
     cap_hint = existing_caption.strip() or "(none)"
 
-    return f"""You are the AI inventory cataloger for a family's Moving Management app.
+    return f"""You are the AI inventory cataloger for a family's Boxes app.
 Carefully {"watch the ENTIRE video AND listen closely to ALL spoken narration" if media_kind == "video" else "inspect this photo"}.
 
 Context:

@@ -1,3 +1,3 @@
-"""Moving Management backend package."""
+"""Boxes backend package."""
 
 __version__ = "0.1.0"

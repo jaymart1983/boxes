@@ -1,4 +1,4 @@
-"""Self-contained MCP Apps (ui://) interactive HTML views for Moving Management.
+"""Self-contained MCP Apps (ui://) interactive HTML views for Boxes.
 
 Implements the MCP Apps extension (io.modelcontextprotocol/ui, protocol 2026-01-26):
 - Zero external CDN/network dependencies (works in strict sandboxed iframes with no CSP openings).
@@ -9,7 +9,7 @@ Implements the MCP Apps extension (io.modelcontextprotocol/ui, protocol 2026-01-
   - ui/notifications/host-context-changed, ui/notifications/size-changed
   - ui/resource-teardown, ping
   - tools/call (interactive box drill-down, live search, inline photo loading, quick edits)
-  - ui/open-link (open boxes in the Moving Management PWA or Google Photos)
+  - ui/open-link (open boxes in the Boxes PWA or Google Photos)
 """
 
 from __future__ import annotations

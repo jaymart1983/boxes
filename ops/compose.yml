@@ -1,4 +1,4 @@
-# Moving Management stack for Unraid (zero open host ports; embedded Cloudflare Tunnel).
+# Boxes stack for Unraid (zero open host ports; embedded Cloudflare Tunnel).
 # Usage: docker compose --env-file /mnt/user/appdata/moving-management/env/host.env -f compose.yml up -d
 
 name: moving-management
@@ -38,7 +38,7 @@ services:
     <<: *logging
 
   migrate:
-    image: ${MOVING_APP_IMAGE:-ghcr.io/jaymart1983/moving-management:main}
+    image: ${MOVING_APP_IMAGE:-ghcr.io/jaymart1983/boxes:main}
     profiles: ["tools"]
     entrypoint: ["dbmate", "--no-dump-schema", "--migrations-dir", "/opt/moving/db/migrations", "--wait", "--wait-timeout", "60s"]
     command: ["up"]
@@ -54,7 +54,7 @@ services:
     <<: [*hardening, *logging]
 
   app:
-    image: ${MOVING_APP_IMAGE:-ghcr.io/jaymart1983/moving-management:main}
+    image: ${MOVING_APP_IMAGE:-ghcr.io/jaymart1983/boxes:main}
     init: true
     env_file:
       - ${MOVING_ENV_DIR:-/mnt/user/appdata/moving-management/env}/app.env

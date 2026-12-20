@@ -1,6 +1,6 @@
 # Self-Hosting & Setup Guide (Unraid + Cloudflare Tunnel + Google OIDC + MCP)
 
-This guide covers deploying **Moving Management** on an Unraid (or any Linux Docker) server with zero open inbound ports, federated Google sign-in, and AI visual search via MCP for Gemini and Antigravity.
+This guide covers deploying **Boxes** (`jaymart1983/boxes`) on an Unraid (or any Linux Docker) server with zero open inbound ports, federated Google sign-in, and AI visual search via MCP for Gemini and Antigravity.
 
 ---
 

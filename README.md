@@ -1,9 +1,9 @@
-# Moving Management
+# Boxes
 
-Self-hosted moving and storage inventory web app & Android/iOS PWA designed for Unraid + Cloudflare Tunnel, with giant-number box signs, QR/NFC tags, photo/video keyframe indexing, donated/sold tracking, Google OIDC sign-in, and an OAuth 2.1 + Bearer-token MCP server for Gemini and Antigravity.
+Self-hosted moving and storage inventory web app & Android/iOS PWA designed for Unraid + Cloudflare Tunnel, with giant-number QR box labels, server-side Gemini multimodal photo/video cataloging, donated/sold tracking, Google OIDC sign-in, and an OAuth 2.1 + Bearer-token MCP server (`Boxes`) for Gemini and Antigravity.
 
 ## Key Features
-- **Giant-Number Box Signs + QR & NFC Tags:** Print high-contrast half-sheet signs with giant box numbers readable across a storage unit in wide overview photos, paired with QR codes and optional NFC stickers for instant phone lookup.
+- **Giant-Number Box Signs & Avery QR Labels:** Print high-contrast half-sheet signs or multi-size Avery labels with giant box numbers readable across a storage unit in wide overview photos, paired with QR codes for instant phone lookup.
 - **Storage-Unit Photo Spatial Tagging:** Snap a wide overview photo of a storage wall, tag the visible giant box numbers (manually or via MCP), and every box automatically records its stack location and links directly to the wall photo.
 - **Photos, Walkthrough Videos & Keyframes:** Upload photos and short narrated walkthrough videos directly from your phone or via single-use MCP upload tickets. Videos automatically extract poster thumbnails and evenly spaced keyframes via `ffmpeg`.
 - **Donated / Sold / Loose Tracking:** Log non-box dispositions so you never hunt through dozens of boxes for something you already donated or sold.
