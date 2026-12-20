@@ -1062,7 +1062,7 @@ _SHARED_JS = r"""
 
     request("ui/initialize", {
       protocolVersion: PROTOCOL_VERSION,
-      appInfo: { name: "moving-management", version: "0.1.0" },
+      appInfo: { name: "boxes", version: "0.1.0" },
       appCapabilities: {},
     })
       .then((res) => {

@@ -49,6 +49,7 @@ def protected_resource_metadata(settings: Settings = Depends(get_settings)) -> d
     iss = cfg.issuer(settings.public_origin)
     return {
         "resource": cfg.resource_url(settings.public_origin),
+        "resource_name": settings.app_short_name or "Boxes",
         "authorization_servers": [iss],
         "bearer_methods_supported": ["header"],
         "scopes_supported": list(cfg.ALL_SCOPES),

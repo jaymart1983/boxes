@@ -43,24 +43,25 @@ from moving.mcp.apps_ui import (
 from moving.media.processor import build_contact_sheet
 from moving.media.storage import MediaStorage
 
-MCP_INSTRUCTIONS = """Moving Management (Boxes) is the central household database for moving boxes, storage locations, box contents, photos/videos, and donated/sold items. Users rarely type data into the web UI; instead, they write or stick giant box numbers on boxes, capture photos/walkthrough videos (often via Google Photos), and rely on Gemini or Antigravity to ingest, organize, and search them via MCP.
+MCP_INSTRUCTIONS = """Boxes is the central household database for moving boxes, storage locations, box contents, photos/videos, and donated/sold items. Users write or stick giant box numbers on boxes, capture photos or narrated walkthrough videos (uploaded via the Boxes PWA or Android Share → Boxes, where the server automatically watches videos, transcribes narration, and catalogs items), and use Gemini or Antigravity via MCP to search, inspect, and update them.
 
 === WORKFLOW 1: INGESTING NEW BOX PHOTOS, VIDEOS & DONATIONS ===
-1. Check get_ingest_watermark("google_photos_moving") to see where the last review stopped.
-2. Review new moving-related photos and narrated walkthrough videos:
-   - BOX PHOTOS / VIDEOS: Read the giant box number (handwritten or printed) or spoken box number. Call upsert_box(...) to create/update the box, and add_box_items(..., source="ai") with every visible or mentioned item (include color_details and category).
-   - STORAGE UNIT OVERVIEW PHOTOS: Attach with scope="location" and location_name=...; read all visible giant box numbers in the stack and call tag_boxes_in_location_photo(media_id, tags=[{box_number, position_hint}]) so each box automatically records its shelf/stack spot (e.g. "bottom-left, under Box 19") and links to the overview photo.
+1. Videos and photos uploaded directly into Boxes are automatically watched, transcribed, and cataloged server-side; call analyze_media(media_id) to trigger or re-run analysis on any stored video/photo.
+2. When reviewing photos from Google Photos:
+   - Check get_ingest_watermark("google_photos_moving") to see where the last review stopped.
+   - BOX PHOTOS: Read the giant box number (handwritten or printed). Call upsert_box(...) to create/update the box, and add_box_items(..., source="ai") with every visible item (include color_details and category).
+   - STORAGE UNIT OVERVIEW PHOTOS: Attach with scope="location" and location_name=...; read all visible giant box numbers in the stack and call tag_boxes_in_location_photo(media_id, tags=[{box_number, position_hint}]) so each box records its shelf/stack spot (e.g. "bottom-left, under Box 19").
    - DONATED / SOLD / LOOSE PILES: Call record_disposition(...) or update_disposition(...) for existing snapped photos in list_dispositions().
 3. SAVING MEDIA & RICH VISUAL NOTES:
-   - Always include a verbatim spoken transcript (for videos) and rich visual_notes describing EVERY visible object, color, fabric, and background item (even items not explicitly named) so future searches like "green tablecloth" succeed.
-   - If your client can HTTP-upload raw files (e.g. Antigravity), call create_upload_ticket(...) and PUT the photo/video bytes to the returned single-use upload_url (the server auto-generates thumbnails and extracts video keyframes).
-   - If your client cannot push raw binary bytes (e.g. Gemini), call attach_media_record(external_source="google_photos", external_id=..., external_url=..., transcript=..., visual_notes=...) so the metadata, transcript, visual index, and Google Photos link are saved.
+   - Always include rich visual_notes describing EVERY visible object, color, fabric, and background item (even items not explicitly named) so future searches like "green tablecloth" succeed.
+   - If your client can HTTP-upload raw files (e.g. Antigravity), call create_upload_ticket(...) and PUT the photo/video bytes to the returned single-use upload_url.
+   - If your client cannot push raw binary bytes (e.g. Gemini), call attach_media_record(external_source="google_photos", external_id=..., external_url=..., transcript=..., visual_notes=...).
 4. GOOGLE PHOTOS CLEANUP (IMPORTANT):
    - Once a moving photo or video has been processed and recorded in Boxes, add it to the dedicated Moving album in Google Photos AND archive it from the main Google Photos feed/timeline so box pictures and videos do not clutter the family's main Google Photos UI.
 5. Call set_ingest_watermark("google_photos_moving", cursor_value=...) when done.
 
 === WORKFLOW 2: FINDING ITEMS ("Where did we pack X?") ===
-1. Start with search_inventory(query) (fuzzy searches boxes, items, transcripts, visual_notes, locations, and donated/sold records). Also check list_dispositions() in case the item was donated or sold.
+1. Start with search_inventory(query) (fuzzy searches boxes, items, video transcripts, visual_notes, locations, and donated/sold records). Also check list_dispositions() in case the item was donated or sold.
 2. If not listed in text (e.g. "green tablecloth"), call list_media(...) and get_contact_sheet(media_ids=...) to visually scan up to 9 labeled box photos or video keyframes in one image, then call get_photo(media_id, keyframe_id?) to zoom in on likely matches.
 3. Reply with your best estimate, box number, storage location + position_hint, direct box_url, and the specific photo/video/timestamp where you spotted it. Offer to add the newly spotted item via add_box_items.
 
@@ -119,7 +120,7 @@ def build_mcp_server() -> MCPServer:
         BOX_CARD_URI,
         render_box_card_html(),
         name="moving_box_card",
-        title="Moving Box Inspector",
+        title="Box Inspector",
         description="Interactive card showing a box's number, location, items, inline photo/keyframe viewer, and quick updates.",
         prefers_border=True,
     )
@@ -127,7 +128,7 @@ def build_mcp_server() -> MCPServer:
         SEARCH_BOARD_URI,
         render_search_results_html(),
         name="moving_search_results",
-        title="Moving Inventory Search Board",
+        title="Boxes Search Board",
         description="Interactive search results across boxes, visual notes, transcripts, and donated/sold items with inline box inspection.",
         prefers_border=True,
     )
@@ -177,8 +178,8 @@ def build_mcp_server() -> MCPServer:
         return detail
 
     server = MCPServer(
-        name="moving-management",
-        title="Moving Management",
+        name="boxes",
+        title="Boxes",
         instructions=MCP_INSTRUCTIONS,
         version=__version__,
         extensions=[apps],
@@ -188,7 +189,7 @@ def build_mcp_server() -> MCPServer:
 
     @server.tool()
     def get_workflow_guide() -> dict[str, Any]:
-        """Return the complete Moving Management operating workflow for Gemini and Antigravity (ingestion, Google Photos album/archive cleanup, upload tickets, and visual search)."""
+        """Return the complete Boxes operating workflow for Gemini and Antigravity (ingestion, Google Photos album/archive cleanup, upload tickets, and visual search)."""
         ctx = _ctx(write=False)
         return {
             "app_origin": ctx.settings.public_origin,

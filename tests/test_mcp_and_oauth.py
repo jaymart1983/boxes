@@ -450,7 +450,10 @@ def test_mcp_apps_ui_resources_and_structured_outputs(authed_client: TestClient)
         },
     )
     assert init_resp.status_code == 200
-    caps = init_resp.json()["result"]["capabilities"]
+    init_result = init_resp.json()["result"]
+    assert init_result["serverInfo"]["name"] == "boxes"
+    assert init_result["serverInfo"]["title"] == "Boxes"
+    caps = init_result["capabilities"]
     assert "io.modelcontextprotocol/ui" in caps.get("extensions", {})
 
     # 2. tools/list binds get_box and search_inventory to their ui:// resources
