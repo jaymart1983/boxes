@@ -60,10 +60,8 @@ jobs:
         with:
           go-version: "1.26.0"
           cache: false
-      - name: Install ffmpeg & dbmate
+      - name: Install dbmate
         run: |
-          sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ffmpeg
           curl -fsSL --max-time 60 -o /tmp/dbmate https://github.com/amacneil/dbmate/releases/latest/download/dbmate-linux-amd64
           chmod +x /tmp/dbmate
       - name: Apply SQL migrations & verify 5-role auth isolation
