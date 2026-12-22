@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { apiFetch, type AuthState, type StorageLocation } from '$lib/api';
+	import Dialog from '$lib/components/Dialog.svelte';
 	import { formatBytes, uploadMediaFile, type UploadProgress } from '$lib/upload';
 
 	type SnapTarget = 'box' | 'location' | 'inbox' | 'donated' | 'sold';
@@ -122,18 +123,10 @@
 	}
 </script>
 
-{#if open}
-	<div class="backdrop" role="dialog" aria-modal="true" aria-label="Quick Snap Upload">
-		<div class="modal card">
-			<div class="row" style="margin-bottom:.75rem;">
-				<h2 style="margin:0; font-size:1.15rem;">Quick Snap Photo / Video</h2>
-				<div class="spacer"></div>
-				<button class="btn btn-sm" type="button" onclick={() => (open = false)}>Close</button>
-			</div>
-
-			{#if errorMsg}
-				<div class="error-banner" style="margin-bottom:.75rem;">{errorMsg}</div>
-			{/if}
+<Dialog bind:open title="Quick Snap Photo / Video">
+	{#if errorMsg}
+		<div class="error-banner" style="margin-bottom:.75rem;">{errorMsg}</div>
+	{/if}
 			{#if okMsg}
 				<div class="ok-banner" style="margin-bottom:.75rem;">{okMsg}</div>
 			{/if}
@@ -284,26 +277,9 @@
 					{uploading ? 'Uploading...' : 'Upload'}
 				</button>
 			</form>
-		</div>
-	</div>
-{/if}
+</Dialog>
 
 <style>
-	.backdrop {
-		position: fixed;
-		inset: 0;
-		background: rgba(15, 23, 42, 0.58);
-		display: grid;
-		place-items: center;
-		padding: 1rem;
-		z-index: 60;
-	}
-	.modal {
-		width: 100%;
-		max-width: 460px;
-		max-height: 92vh;
-		overflow-y: auto;
-	}
 	.stack {
 		display: flex;
 		flex-direction: column;
@@ -322,12 +298,12 @@
 	.progress-track {
 		height: 8px;
 		border-radius: 999px;
-		background: var(--border);
+		background: var(--border-subtle);
 		overflow: hidden;
 	}
 	.progress-fill {
 		height: 100%;
-		background: var(--teal);
+		background: var(--accent);
 		transition: width 0.2s ease;
 	}
 </style>

@@ -1,32 +1,29 @@
 #!/usr/bin/env bash
-# Creates a timestamped PostgreSQL dump and optional media rsync copy to BACKUP_DIR.
 set -euo pipefail
 
+# Nightly backup script for Unraid User Scripts (PostgreSQL dump + media rsync).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ENV_DIR="${MOVING_ENV_DIR:-/mnt/user/appdata/moving-management/env}"
-HOST_ENV="${ENV_DIR}/host.env"
-BACKUP_DIR="${MOVING_BACKUP_DIR:-/mnt/main/backups/moving-management}"
-MEDIA_DIR="${MOVING_MEDIA_DIR:-/mnt/main/data/moving-management/media}"
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+ENV_FILE="${BOXES_ENV_FILE:-/mnt/user/appdata/boxes/env/boxes.env}"
+BACKUP_DIR="${BOXES_BACKUP_DIR:-/mnt/main/backups/boxes}"
+MEDIA_DIR="${BOXES_MEDIA_DIR:-/mnt/main/data/boxes/media}"
+KEEP_DAYS="${KEEP_DAYS:-14}"
 
 mkdir -p "${BACKUP_DIR}/db" "${BACKUP_DIR}/media"
+STAMP="$(date -u +%Y%m%d-%H%M%S)"
+DUMP_FILE="${BACKUP_DIR}/db/boxes-${STAMP}.sql.gz"
 
-dc() {
-  if [[ -f "$HOST_ENV" ]]; then
-    docker compose --env-file "$HOST_ENV" -f "${SCRIPT_DIR}/compose.yml" "$@"
-  else
-    docker compose -f "${SCRIPT_DIR}/compose.yml" "$@"
-  fi
-}
+echo "[backup] Dumping PostgreSQL to ${DUMP_FILE}..."
+docker compose --env-file "$ENV_FILE" -f "${SCRIPT_DIR}/compose.yml" exec -T db \
+  sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner --no-privileges' \
+  | gzip -c > "${DUMP_FILE}.tmp"
+mv "${DUMP_FILE}.tmp" "${DUMP_FILE}"
 
-echo "[backup] Dumping PostgreSQL database to ${BACKUP_DIR}/db/moving-${STAMP}.sql.gz"
-dc exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' | gzip -9 > "${BACKUP_DIR}/db/moving-${STAMP}.sql.gz"
-
-if command -v rsync >/dev/null 2>&1 && [[ -d "$MEDIA_DIR" ]]; then
-  echo "[backup] Syncing media directory to ${BACKUP_DIR}/media/"
-  rsync -a "${MEDIA_DIR}/" "${BACKUP_DIR}/media/"
+echo "[backup] Syncing media from ${MEDIA_DIR}..."
+if [[ -d "$MEDIA_DIR" ]]; then
+  rsync -a --delete "${MEDIA_DIR}/" "${BACKUP_DIR}/media/"
 fi
 
-# Retain last 14 database dumps
-ls -1t "${BACKUP_DIR}/db"/moving-*.sql.gz 2>/dev/null | tail -n +15 | xargs -r rm -f
-echo "[backup] Completed."
+echo "[backup] Pruning DB dumps older than ${KEEP_DAYS} days..."
+find "${BACKUP_DIR}/db" -type f -name 'boxes-*.sql.gz' -mtime "+${KEEP_DAYS}" -delete
+
+echo "[backup] Completed successfully."

@@ -1,116 +1,77 @@
-# Self-Hosting & Setup Guide (Unraid + Cloudflare Tunnel + Google OIDC + MCP)
+# Self-Hosting & Setup Guide (Unraid + Cloudflare Tunnel Sidecar + Google OIDC + MCP)
 
-This guide covers deploying **Boxes** (`jaymart1983/boxes`) on an Unraid (or any Linux Docker) server with zero open inbound ports, federated Google sign-in, and AI visual search via MCP for Gemini and Antigravity.
+This guide covers deploying **Boxes** (`jaymart1983/boxes`) on Unraid (or any Linux Docker host) aligned with `modular-web-app-platform` and `homelab-ops` standards: zero open inbound ports, dedicated `cloudflared` sidecar, `BOXES_*` host env bridge, federated Google Sign-In, and 1-click OAuth 2.1 MCP.
 
 ---
 
 ## 1. Create Host Directories on Unraid
 
 ```bash
-mkdir -p /mnt/user/appdata/moving-management/{env,ops}
-mkdir -p /mnt/cache/appdata/moving-management/pgdata
-mkdir -p /mnt/main/data/moving-management/media
-chmod 700 /mnt/user/appdata/moving-management/env
+mkdir -p /mnt/user/appdata/boxes/{env,ops}
+mkdir -p /mnt/cache/appdata/boxes/pgdata
+mkdir -p /mnt/main/data/boxes/media
+mkdir -p /mnt/main/backups/boxes
+chmod 700 /mnt/user/appdata/boxes/env
 
 # The app container runs as non-root uid 10001 and writes photos/videos/keyframes to /data/media:
-chown -R 10001:10001 /mnt/main/data/moving-management/media
+chown -R 10001:10001 /mnt/main/data/boxes/media
 ```
 
-Copy `ops/` from this repo into `/mnt/user/appdata/moving-management/ops/`, then create your host `.env` files (`chmod 600`):
+Copy `ops/` from this repo into `/mnt/user/appdata/boxes/ops/`, then create `/mnt/user/appdata/boxes/env/boxes.env` (`chmod 600`):
 
 ```bash
-cd /mnt/user/appdata/moving-management
-for f in host db migrate app; do
-  install -m 600 ops/env/${f}.env.example env/${f}.env
-done
+install -m 600 /mnt/user/appdata/boxes/ops/env/boxes.env.example /mnt/user/appdata/boxes/env/boxes.env
 ```
 
 Generate strong random values on the host (never commit them):
 
 ```bash
-openssl rand -hex 24      # POSTGRES_PASSWORD (put in db.env, migrate.env, app.env)
-openssl rand -base64 32   # APP_SESSION_KEY (put in app.env)
+openssl rand -hex 24      # BOXES_DB_PASSWORD
+openssl rand -base64 32   # BOXES_SESSION_SECRET (>= 32 bytes)
 ```
 
 ---
 
-## 2. Configure Cloudflare Tunnel (Zero Open Ports)
+## 2. Configure Cloudflare Tunnel (Dedicated Sidecar, Zero Open Ports)
 
-1. In Cloudflare Zero Trust → **Networks → Tunnels**, create a tunnel (e.g. `moving-management`).
+1. In Cloudflare Zero Trust → **Networks → Tunnels**, create a tunnel for `boxes`.
 2. Add a **Public Hostname**:
-   - Subdomain/domain: `boxes.example.com` (your chosen hostname)
-   - Service: `http://127.0.0.1:8000`
-3. Copy the Tunnel Token into `TUNNEL_TOKEN=` in `env/app.env`.
-4. Set `APP_PUBLIC_ORIGIN=https://boxes.example.com` in `env/app.env`.
+   - Hostname: `boxes.example.com`
+   - Service: `http://app:8080`
+3. Ensure Cloudflare Cache Rules bypass edge caching for `/mcp`, `/auth/*`, `/authorize`, `/token`, `/register`, `/revoke`, `/.well-known/*`, and `/api/*`.
+4. Do **not** place Cloudflare Access in front of `/mcp` or `/.well-known/*` (MCP clients require the native RFC 9728 `401` challenge).
+5. Put the Tunnel Token into `BOXES_CLOUDFLARE_TUNNEL_TOKEN` and `https://boxes.example.com` into `BOXES_APP_URL` in `/mnt/user/appdata/boxes/env/boxes.env`.
 
 ---
 
 ## 3. Configure "Sign in with Google" (Google OIDC)
 
 1. Open [Google Cloud Console](https://console.cloud.google.com/) → **APIs & Services → Credentials**.
-2. Create (or reuse your homelab) **OAuth 2.0 Client ID** of type **Web application**.
-3. Add the Authorized Redirect URI:
+2. Create a dedicated **OAuth 2.0 Client ID** (Web application) for Boxes.
+3. Add Authorized Redirect URI:
    - `https://boxes.example.com/auth/google/callback`
-4. Put `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` into `env/app.env`.
-5. Set your household allowlist in `env/app.env`:
-   ```ini
-   AUTH_ALLOWED_EMAILS=user1@example.com,user2@example.com
-   AUTH_ADMIN_EMAILS=user1@example.com
-   ```
-   Only these Google accounts can sign in; all others receive `403 Forbidden`.
+4. Set `BOXES_GOOGLE_CLIENT_ID`, `BOXES_GOOGLE_CLIENT_SECRET`, `BOXES_AUTH_ALLOWED_EMAILS`, and `BOXES_AUTH_ADMIN_EMAILS` in `boxes.env`.
 
 ---
 
 ## 4. Deploy & Run Migrations
 
 ```bash
-cd /mnt/user/appdata/moving-management/ops
-./deploy.sh
+/mnt/user/appdata/boxes/ops/deploy.sh
 ```
 
-`deploy.sh` pulls the GHCR image, starts PostgreSQL 16, applies `dbmate` migrations, starts the hardened `app` container (with embedded `cloudflared`), and verifies `/healthz`.
+`deploy.sh` pulls `ghcr.io/jaymart1983/boxes:main`, starts PostgreSQL 16, applies `dbmate` migrations (`0001`..`0005` including the 5 least-privilege roles and `auth` schema), starts `app` and `cloudflared`, and verifies `/healthz`.
 
 ---
 
-## 5. Install the PWA on Android & iOS
+## 5. Connect AI Clients via 1-Click MCP (`/mcp`)
 
-- **Android (Chrome):** Visit `https://boxes.example.com`, sign in with Google, then tap **Install App** (or menu → *Add to Home screen*). Web NFC reading/writing and camera QR scanning work directly inside the PWA.
-- **iOS (Safari):** Visit `https://boxes.example.com`, sign in with Google, tap **Share → Add to Home Screen**.
-  - **QR Codes:** Scan with either the built-in iPhone Camera app or the PWA's **Scan** tab.
-  - **NFC Stickers:** Program NTAG213/215/216 stickers with the box URL (use the **Copy Tag URL** button in Box Detail + *NFC Tools* on iOS, or program stickers directly from an Android phone). Once written, simply tap the top of any iPhone XS+ to the sticker to open the box!
-
----
-
-## 6. Connect AI Clients via 1-Click MCP (`/mcp`)
-
-Point **Antigravity, Gemini, Claude, or any MCP OAuth 2.1 client** at:
-
-```
-https://boxes.example.com/mcp
-```
-
-1. Start the MCP connection in your AI app—it discovers `/.well-known/oauth-protected-resource/mcp`, registers a temporary pending client via RFC 7591 `POST /register`, and opens your browser.
-2. Sign in with Google (allowlisted household accounts only) and click **Approve & Connect**.
-3. Clicking **Approve & Connect** activates the connection and mints the OAuth keys automatically—no manual Client IDs or secrets needed.
-4. Manage or disconnect any connected AI app anytime in **Settings** (`/settings`). (Manual Bearer tokens and static OAuth clients remain available under **Settings → Advanced** for CLI scripts.)
-
-To upload a photo or walkthrough video into a box or storage wall via MCP:
-- Call `create_upload_ticket(target_scope="box", box_ref="42", media_kind="video", caption=..., transcript=..., visual_notes=...)`.
-- `PUT` the raw file bytes directly to the returned single-use `upload_url`. The server automatically generates thumbnails and extracts video keyframes via `ffmpeg`.
+Point **Gemini, Claude, or Antigravity** at `https://boxes.example.com/mcp`:
+- **Gemini / Claude:** Start the MCP connection → sign in with Google → click **Approve & Connect**. Tokens use `boxes_at_` / `boxes_rt_`.
+- **Antigravity / CLI:** Open **Settings → Advanced → Personal Access Tokens**, mint a `boxes_pat_...` token, and store it as `BOXES_MCP_TOKEN`.
 
 ---
 
-## 7. Switching Domains Later (Zero Broken QR/NFC Stickers!)
+## 6. Backups
 
-When you switch from an initial subdomain to a new family domain:
-1. Add the new Public Hostname in Cloudflare Tunnel (`boxes.newdomain.com` → `http://127.0.0.1:8000`).
-2. Add `https://boxes.newdomain.com/auth/google/callback` to your Google OAuth Client's Authorized Redirect URIs.
-3. Update `APP_PUBLIC_ORIGIN=https://boxes.newdomain.com` in `env/app.env` and restart the `app` container.
-4. Add a **Cloudflare Redirect Rule** (`308 Permanent Redirect`) forwarding `https://boxes.olddomain.com/*` → `https://boxes.newdomain.com/$1`.
-   - Every previously printed QR code and written NFC sticker automatically forwards straight to the new domain, and the PWA's in-app scanner also accepts `/b/*` and `/t/*` from any host.
-
----
-
-## 8. Backups
-
-Run `ops/backup.sh` via Unraid User Scripts (e.g. nightly) to create compressed `pg_dump` backups and rsync `/mnt/main/data/moving-management/media` to your backup pool or Synology NAS.
+Schedule `/mnt/user/appdata/boxes/ops/backup.sh` via Unraid User Scripts (nightly) to create compressed `pg_dump` archives and rsync `/mnt/main/data/boxes/media` into `/mnt/main/backups/boxes/`.

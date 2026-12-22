@@ -1,5 +1,5 @@
 export interface AuthUser {
-	id: number;
+	id: string | number;
 	email: string;
 	display_name: string;
 	avatar_url: string;

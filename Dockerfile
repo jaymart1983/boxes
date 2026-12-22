@@ -1,17 +1,14 @@
 # syntax=docker/dockerfile:1
-# Multi-stage hardened container for Boxes (FastAPI + SvelteKit PWA + MCP + ffmpeg + cloudflared).
+# Multi-stage hardened Go + SvelteKit 5 + ffmpeg container for Boxes (modular-web-app-platform).
 
-ARG PYTHON_IMAGE=python:3.12-slim-bookworm
+ARG GO_IMAGE=golang:1.26-bookworm
 ARG NODE_IMAGE=node:22-bookworm-slim
-ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.9
-ARG CLOUDFLARED_IMAGE=cloudflare/cloudflared:latest
 ARG DBMATE_IMAGE=ghcr.io/amacneil/dbmate:latest
+ARG RUNTIME_IMAGE=debian:bookworm-slim
 
-FROM ${UV_IMAGE} AS uv
-FROM ${CLOUDFLARED_IMAGE} AS cloudflared
 FROM ${DBMATE_IMAGE} AS dbmate
 
-# Stage 1: build the static SvelteKit PWA
+# Stage 1: build the static SvelteKit 5 PWA
 FROM ${NODE_IMAGE} AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
@@ -19,37 +16,41 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-# Stage 2: install Python dependencies with uv
-FROM ${PYTHON_IMAGE} AS python-deps
-COPY --from=uv /uv /usr/local/bin/uv
-ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never UV_PROJECT_ENVIRONMENT=/opt/venv
+# Stage 2: compile standalone Go binary with embedded SvelteKit 5 build
+FROM ${GO_IMAGE} AS go-build
 WORKDIR /src
-COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project
-COPY moving/ ./moving/
-RUN uv sync --locked --no-dev --no-editable
+COPY go.mod go.sum webembed.go ./
+COPY vendor/ ./vendor/
+COPY cmd/ ./cmd/
+COPY internal/ ./internal/
+COPY --from=web /src/web/build ./web/build
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=vendor -trimpath -ldflags="-s -w" -o /out/boxes ./cmd/boxes
 
-# Stage 3: minimal non-root runtime
-FROM ${PYTHON_IMAGE} AS app
-ENV PATH=/opt/venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 WEB_DIR=/opt/moving/web MEDIA_DIR=/data/media
-RUN groupadd --system --gid 10001 moving \
-    && useradd --system --uid 10001 --gid moving --no-create-home --shell /usr/sbin/nologin moving \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+# Stage 3: minimal non-root runtime with ffmpeg + dbmate + curl (healthcheck)
+FROM ${RUNTIME_IMAGE} AS runtime
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+        ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /data/media /opt/moving \
-    && chown -R moving:moving /data/media /opt/moving
+    && groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin app
 
-COPY --from=python-deps /opt/venv /opt/venv
-COPY --from=web /src/web/build /opt/moving/web
-COPY --from=cloudflared /usr/local/bin/cloudflared /usr/local/bin/cloudflared
+WORKDIR /opt/boxes
 COPY --from=dbmate /usr/local/bin/dbmate /usr/local/bin/dbmate
-COPY db/migrations /opt/moving/db/migrations
-COPY ops /opt/moving/ops
-RUN chmod +x /opt/moving/ops/app-entry.sh /opt/moving/ops/deploy.sh /opt/moving/ops/backup.sh
+COPY --from=go-build /out/boxes /usr/local/bin/boxes
+COPY db/migrations ./db/migrations
 
-USER moving:moving
-EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD ["python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/healthz', timeout=4)"]
-CMD ["/opt/moving/ops/app-entry.sh"]
+RUN mkdir -p /data/media && chown -R 10001:10001 /data /opt/boxes
+
+USER 10001:10001
+ENV APP_SLUG=boxes \
+    APP_NAME=Boxes \
+    APP_LISTEN_ADDR=:8080 \
+    MEDIA_DIR=/data/media
+
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1
+
+ENTRYPOINT ["/usr/local/bin/boxes"]

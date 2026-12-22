@@ -1,14 +1,15 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { apiFetch, type AuthState } from '$lib/api';
+	import ThemePicker from '$lib/components/ThemePicker.svelte';
 
 	interface PatRow {
-		id: number;
+		id: string;
 		name: string;
-		token_prefix: string;
+		display_prefix: string;
 		scopes: string[];
-		expires_at: string | null;
-		last_used_at: string | null;
+		expires_at?: string | null;
+		last_used_at?: string | null;
 		created_at: string;
 	}
 
@@ -16,9 +17,10 @@
 		client_id: string;
 		client_name: string;
 		redirect_uris: string[];
-		registration_source: string;
-		active_grants: number;
-		approved_at: string | null;
+		registration_mode: string;
+		status: string;
+		approved_at?: string | null;
+		last_used_at?: string | null;
 		created_at: string;
 	}
 
@@ -34,19 +36,19 @@
 	let newlyMintedPat = $state('');
 
 	let clientName = $state('');
+	let clientRedirects = $state('');
 	let newlyMintedClient = $state<{ client_id: string; client_secret: string } | null>(null);
 
 	async function load() {
 		try {
-			const [me, pRes, cRes] = await Promise.all([
+			const [me, mcpRes] = await Promise.all([
 				apiFetch<AuthState>('/api/auth/me'),
-				apiFetch<{ tokens: PatRow[] }>('/api/settings/tokens'),
-				apiFetch<{ mcp_url: string; clients: OAuthClientRow[] }>('/api/settings/oauth-clients')
+				apiFetch<{ mcp_url: string; clients: OAuthClientRow[]; pats: PatRow[] }>('/api/settings/mcp')
 			]);
 			auth = me;
-			pats = pRes.tokens;
-			mcpUrl = cRes.mcp_url;
-			clients = cRes.clients;
+			mcpUrl = mcpRes.mcp_url;
+			clients = mcpRes.clients ?? [];
+			pats = mcpRes.pats ?? [];
 		} catch (err) {
 			errorMsg = err instanceof Error ? err.message : 'Failed to load settings.';
 		}
@@ -57,8 +59,8 @@
 		errorMsg = '';
 		newlyMintedPat = '';
 		try {
-			const scopes = patWrite ? ['moving:read', 'moving:write'] : ['moving:read'];
-			const res = await apiFetch<{ token: string }>('/api/settings/tokens', {
+			const scopes = patWrite ? ['read', 'write'] : ['read'];
+			const res = await apiFetch<{ token: string }>('/api/settings/mcp/pats', {
 				method: 'POST',
 				body: JSON.stringify({ name: patName.trim(), scopes })
 			});
@@ -70,8 +72,8 @@
 		}
 	}
 
-	async function revokePat(id: number) {
-		await apiFetch(`/api/settings/tokens/${id}`, { method: 'DELETE' });
+	async function revokePat(id: string) {
+		await apiFetch(`/api/settings/mcp/pats/${encodeURIComponent(id)}`, { method: 'DELETE' });
 		okMsg = 'Token revoked.';
 		await load();
 	}
@@ -81,12 +83,17 @@
 		errorMsg = '';
 		newlyMintedClient = null;
 		try {
-			const res = await apiFetch<{ client_id: string; client_secret: string }>('/api/settings/oauth-clients', {
+			const redirect_uris = clientRedirects
+				.split(/\s+/)
+				.map((s) => s.trim())
+				.filter(Boolean);
+			const res = await apiFetch<{ client_id: string; client_secret: string }>('/api/settings/mcp/static-clients', {
 				method: 'POST',
-				body: JSON.stringify({ client_name: clientName.trim(), redirect_uris: [] })
+				body: JSON.stringify({ client_name: clientName.trim(), redirect_uris })
 			});
 			newlyMintedClient = res;
 			clientName = '';
+			clientRedirects = '';
 			await load();
 		} catch (err) {
 			errorMsg = err instanceof Error ? err.message : 'Could not create OAuth client.';
@@ -94,13 +101,13 @@
 	}
 
 	async function revokeClient(clientId: string) {
-		await apiFetch(`/api/settings/oauth-clients/${encodeURIComponent(clientId)}`, { method: 'DELETE' });
+		await apiFetch(`/api/settings/mcp/clients/${encodeURIComponent(clientId)}`, { method: 'DELETE' });
 		okMsg = 'Disconnected AI client and revoked its keys.';
 		await load();
 	}
 
 	async function logout(all: boolean) {
-		await apiFetch(all ? '/api/auth/logout-all' : '/api/auth/logout', { method: 'POST' });
+		await apiFetch(all ? '/auth/logout-all' : '/auth/logout', { method: 'POST' });
 		window.location.assign('/');
 	}
 
@@ -109,7 +116,7 @@
 		okMsg = `Copied ${label}.`;
 	}
 
-	function formatDate(iso: string | null): string {
+	function formatDate(iso: string | null | undefined): string {
 		if (!iso) return '';
 		try {
 			return new Date(iso).toLocaleDateString();
@@ -123,7 +130,7 @@
 
 <h1 style="margin:0 0 .35rem; font-size:1.45rem;">Settings &amp; 1-Click MCP</h1>
 <p class="muted" style="margin:0 0 1rem; font-size:.9rem;">
-	Connect Gemini, Antigravity, or Claude with one URL—auth keys are created automatically when you click Approve in the popup.
+	Manage appearance, Google account sessions, and 1-click MCP connections for Gemini, Antigravity, and Claude.
 </p>
 
 {#if errorMsg}<div class="error-banner" style="margin-bottom:.8rem;">{errorMsg}</div>{/if}
@@ -139,6 +146,10 @@
 		<button class="btn btn-sm" type="button" onclick={() => logout(false)}>Sign out</button>
 		<button class="btn btn-sm btn-danger" type="button" onclick={() => logout(true)}>Sign out all</button>
 	{/if}
+</div>
+
+<div style="margin-bottom:1rem;">
+	<ThemePicker />
 </div>
 
 <div class="card" style="margin-bottom:1rem;">
@@ -169,11 +180,11 @@
 				<div>
 					<div class="row" style="gap:.4rem;">
 						<strong>{c.client_name}</strong>
-						<span class="badge">{c.registration_source === 'dcr' ? '1-click' : c.registration_source}</span>
+						<span class="badge">{c.registration_mode === 'dcr' ? '1-click' : c.registration_mode}</span>
 					</div>
 					<div class="muted" style="font-size:.8rem; margin-top:.15rem;">
 						Connected {formatDate(c.approved_at || c.created_at)}
-						{#if c.active_grants > 0}· {c.active_grants} active session{c.active_grants > 1 ? 's' : ''}{/if}
+						{#if c.last_used_at}· Last used {formatDate(c.last_used_at)}{/if}
 					</div>
 				</div>
 				<button class="btn btn-sm btn-danger" type="button" onclick={() => revokeClient(c.client_id)}>
@@ -206,7 +217,7 @@
 			{/if}
 
 			<form onsubmit={createPat} style="display:flex; flex-direction:column; gap:.55rem; margin-bottom:.75rem;">
-				<input class="input" bind:value={patName} placeholder="Token name (e.g. Upload Script)" required />
+				<input class="input" bind:value={patName} placeholder="Token name (e.g. Antigravity)" required />
 				<label class="row" style="font-size:.86rem; cursor:pointer;">
 					<input type="checkbox" bind:checked={patWrite} /> Allow write tools
 				</label>
@@ -216,8 +227,11 @@
 			{#each pats as p (p.id)}
 				<div class="token-row">
 					<div>
-						<strong>{p.name}</strong> <code class="muted">{p.token_prefix}…</code>
-						<div class="muted" style="font-size:.78rem;">{p.scopes.join(', ')}</div>
+						<strong>{p.name}</strong> <code class="muted">{p.display_prefix}</code>
+						<div class="muted" style="font-size:.78rem;">
+							{p.scopes.join(', ')}
+							{#if p.last_used_at}· Last used {formatDate(p.last_used_at)}{/if}
+						</div>
 					</div>
 					<button class="btn btn-sm btn-danger" type="button" onclick={() => revokePat(p.id)}>Revoke</button>
 				</div>
@@ -248,7 +262,13 @@
 
 			<form onsubmit={createOAuthClient} style="display:flex; flex-direction:column; gap:.55rem;">
 				<input class="input" bind:value={clientName} placeholder="Client name (optional fallback)" required />
-				<button class="btn btn-sm" type="submit">Create Static Client</button>
+				<input
+					class="input"
+					bind:value={clientRedirects}
+					placeholder="Redirect URI (https://... or http://127.0.0.1:...)"
+					required
+				/>
+				<button class="btn btn-sm" type="submit">Generate Static OAuth Client</button>
 			</form>
 		</div>
 	</div>
@@ -256,26 +276,21 @@
 
 <style>
 	.code-pill {
-		background: var(--surface-alt);
-		padding: 0.55rem 0.8rem;
+		background: var(--code-bg);
+		padding: 0.55rem 0.7rem;
 		border-radius: 8px;
-		font-size: 0.92rem;
-		font-weight: 600;
+		font-size: 0.85rem;
 		word-break: break-all;
 	}
 	.token-row {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 0.5rem;
-		padding: 0.6rem 0;
-		border-top: 1px solid var(--border);
+		gap: 0.6rem;
+		padding: 0.55rem 0;
+		border-top: 1px solid var(--border-subtle);
 	}
-	.token-row:first-of-type {
-		border-top: 0;
-		padding-top: 0.2rem;
-	}
-	.advanced-box summary {
-		color: var(--muted);
+	.advanced-box {
+		margin-bottom: 1rem;
 	}
 </style>

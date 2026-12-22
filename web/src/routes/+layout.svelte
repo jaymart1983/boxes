@@ -3,6 +3,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { apiFetch, type AuthState } from '$lib/api';
+	import { themeStore } from '$lib/theme.svelte';
 	import QuickSnapModal from '$lib/components/QuickSnapModal.svelte';
 
 	let { children } = $props();
@@ -15,6 +16,7 @@
 	let activeAiCount = $state(0);
 	let errorAiCount = $state(0);
 	let badgeTimer: ReturnType<typeof setInterval> | null = null;
+	let stopTheme: (() => void) | null = null;
 
 	async function refreshProgressBadge() {
 		if (!auth?.authenticated) return;
@@ -58,6 +60,7 @@
 	}
 
 	onMount(() => {
+		stopTheme = themeStore.init();
 		loadAuth();
 		badgeTimer = setInterval(refreshProgressBadge, 6000);
 		if ('serviceWorker' in navigator) {
@@ -66,6 +69,7 @@
 	});
 
 	onDestroy(() => {
+		stopTheme?.();
 		if (badgeTimer) {
 			clearInterval(badgeTimer);
 			badgeTimer = null;
@@ -78,6 +82,8 @@
 	);
 </script>
 
+<a class="mwap-skip" href="#main-content">Skip to main content</a>
+
 {#if loading}
 	<div class="auth-screen">
 		<div class="card" style="max-width:340px; width:100%; text-align:center;">
@@ -88,7 +94,7 @@
 	<div class="auth-screen">
 		<div class="card auth-card">
 			<div class="brand-mark">BOXES</div>
-			<h1 style="margin:.75rem 0 .35rem; font-size:1.5rem;">{auth?.app_name ?? 'Moving Manager'}</h1>
+			<h1 style="margin:.75rem 0 .35rem; font-size:1.5rem;">{auth?.app_name ?? 'Boxes'}</h1>
 			<p class="muted" style="margin:0 0 1.25rem; line-height:1.45;">
 				Private household inventory for moving boxes, storage locations, QR labels, and AI visual search.
 			</p>
@@ -145,7 +151,7 @@
 		</div>
 	</header>
 
-	<main class="container">
+	<main id="main-content" class="container">
 		{@render children()}
 	</main>
 

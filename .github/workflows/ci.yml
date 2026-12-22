@@ -10,8 +10,31 @@ permissions:
   packages: write
 
 jobs:
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test:contrast
+      - run: npm run lint
+      - run: npm run check
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-build
+          path: web/build
+
   backend:
     runs-on: ubuntu-latest
+    needs: [web]
     services:
       postgres:
         image: postgres:16-bookworm
@@ -28,35 +51,42 @@ jobs:
           --health-retries=10
     steps:
       - uses: actions/checkout@v4
-      - name: Install ffmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-      - name: Sync Python dependencies
-        run: uv sync --locked
-      - name: Lint Python
-        run: uv run ruff check moving tests
-      - name: Run pytest against PostgreSQL 16
-        env:
-          TEST_DATABASE_URL: postgres://moving:testpassword@127.0.0.1:5432/moving_test
-        run: uv run pytest
-
-  web:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/download-artifact@v4
         with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci --no-audit --no-fund
-      - run: npm run lint
-      - run: npm run check
-      - run: npm run build
+          name: web-build
+          path: web/build
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.0"
+          cache: false
+      - name: Install ffmpeg & dbmate
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg postgresql-client
+          curl -fsSL -o /usr/local/bin/dbmate https://github.com/amacneil/dbmate/releases/latest/download/dbmate-linux-amd64
+          chmod +x /usr/local/bin/dbmate
+      - name: Apply SQL migrations & verify 5-role auth isolation
+        env:
+          DATABASE_URL: postgres://moving:testpassword@127.0.0.1:5432/moving_test?sslmode=disable
+        run: |
+          dbmate --no-dump-schema --migrations-dir db/migrations up
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "
+            DO \$\$
+            BEGIN
+              IF has_schema_privilege('boxes_readonly', 'auth', 'USAGE') THEN
+                RAISE EXCEPTION 'boxes_readonly must NOT have USAGE on schema auth';
+              END IF;
+              IF has_schema_privilege('boxes_explorer', 'auth', 'USAGE') THEN
+                RAISE EXCEPTION 'boxes_explorer must NOT have USAGE on schema auth';
+              END IF;
+            END
+            \$\$;
+          "
+      - name: Go vet & race tests against PostgreSQL 16
+        env:
+          TEST_DATABASE_URL: postgres://moving:testpassword@127.0.0.1:5432/moving_test?sslmode=disable
+        run: |
+          go vet -mod=vendor ./cmd/... ./internal/...
+          go test -mod=vendor -race -v ./cmd/... ./internal/...
 
   image:
     runs-on: ubuntu-latest

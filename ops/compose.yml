@@ -1,7 +1,7 @@
-# Boxes stack for Unraid (zero open host ports; embedded Cloudflare Tunnel).
-# Usage: docker compose --env-file /mnt/user/appdata/moving-management/env/host.env -f compose.yml up -d
+# Boxes stack for Unraid (modular-web-app-platform: zero open host ports; dedicated cloudflared sidecar).
+# Usage: docker compose --env-file /mnt/user/appdata/boxes/env/boxes.env -f compose.yml up -d
 
-name: moving-management
+name: boxes
 
 x-hardening: &hardening
   security_opt:
@@ -18,12 +18,14 @@ x-logging: &logging
 
 services:
   db:
-    image: ${MOVING_DB_IMAGE:-postgres:16-bookworm}
+    image: ${BOXES_DB_IMAGE:-postgres:16-bookworm}
     platform: linux/amd64
-    env_file:
-      - ${MOVING_ENV_DIR:-/mnt/user/appdata/moving-management/env}/db.env
+    environment:
+      POSTGRES_USER: ${BOXES_DB_USER:-moving}
+      POSTGRES_PASSWORD: ${BOXES_DB_PASSWORD:?}
+      POSTGRES_DB: ${BOXES_DB_NAME:-moving}
     volumes:
-      - ${MOVING_PGDATA:-/mnt/cache/appdata/moving-management/pgdata}:/var/lib/postgresql/data
+      - ${BOXES_PGDATA:-/mnt/cache/appdata/boxes/pgdata}:/var/lib/postgresql/data
     networks:
       - data
     shm_size: 256m
@@ -38,12 +40,12 @@ services:
     <<: *logging
 
   migrate:
-    image: ${MOVING_APP_IMAGE:-ghcr.io/jaymart1983/boxes:main}
+    image: ${BOXES_APP_IMAGE:-ghcr.io/jaymart1983/boxes:main}
     profiles: ["tools"]
-    entrypoint: ["dbmate", "--no-dump-schema", "--migrations-dir", "/opt/moving/db/migrations", "--wait", "--wait-timeout", "60s"]
+    entrypoint: ["dbmate", "--no-dump-schema", "--migrations-dir", "/opt/boxes/db/migrations", "--wait", "--wait-timeout", "60s"]
     command: ["up"]
-    env_file:
-      - ${MOVING_ENV_DIR:-/mnt/user/appdata/moving-management/env}/migrate.env
+    environment:
+      DATABASE_URL: postgres://${BOXES_DB_USER:-moving}:${BOXES_DB_PASSWORD:?}@db:5432/${BOXES_DB_NAME:-moving}?sslmode=disable
     networks:
       - data
     depends_on:
@@ -54,16 +56,29 @@ services:
     <<: [*hardening, *logging]
 
   app:
-    image: ${MOVING_APP_IMAGE:-ghcr.io/jaymart1983/boxes:main}
+    image: ${BOXES_APP_IMAGE:-ghcr.io/jaymart1983/boxes:main}
     init: true
-    env_file:
-      - ${MOVING_ENV_DIR:-/mnt/user/appdata/moving-management/env}/app.env
     environment:
+      APP_SLUG: boxes
+      APP_NAME: Boxes
+      APP_LISTEN_ADDR: ":8080"
+      APP_PUBLIC_ORIGIN: ${BOXES_APP_URL:?}
+      APP_SESSION_KEY: ${BOXES_SESSION_SECRET:?}
+      GOOGLE_CLIENT_ID: ${BOXES_GOOGLE_CLIENT_ID:?}
+      GOOGLE_CLIENT_SECRET: ${BOXES_GOOGLE_CLIENT_SECRET:?}
+      AUTH_ALLOWED_EMAILS: ${BOXES_AUTH_ALLOWED_EMAILS:?}
+      AUTH_ADMIN_EMAILS: ${BOXES_AUTH_ADMIN_EMAILS:?}
+      AUTH_SESSION_DAYS: ${BOXES_AUTH_SESSION_DAYS:-60}
+      DATABASE_URL: postgres://${BOXES_DB_USER:-moving}:${BOXES_DB_PASSWORD:?}@db:5432/${BOXES_DB_NAME:-moving}?sslmode=disable
       MEDIA_DIR: /data/media
-      WEB_DIR: /opt/moving/web
+      MAX_UPLOAD_MB: ${BOXES_MAX_UPLOAD_MB:-1024}
+      GEMINI_API_KEY: ${BOXES_GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${BOXES_GEMINI_MODEL:-gemini-3.5-flash-lite}
+      AI_AUTO_ANALYZE: ${BOXES_AI_AUTO_ANALYZE:-1}
+      GOOGLE_PLACES_API_KEY: ${BOXES_GOOGLE_PLACES_API_KEY:-}
     volumes:
-      # Host folder must be owned by uid 10001 (chown -R 10001:10001 /mnt/main/data/moving-management/media)
-      - ${MOVING_MEDIA_DIR:-/mnt/main/data/moving-management/media}:/data/media
+      # Host folder must be owned by uid 10001 (chown -R 10001:10001 /mnt/main/data/boxes/media)
+      - ${BOXES_MEDIA_DIR:-/mnt/main/data/boxes/media}:/data/media
     tmpfs:
       - /tmp:size=256m,mode=1777
     read_only: true
@@ -75,6 +90,20 @@ services:
         condition: service_healthy
     restart: unless-stopped
     stop_grace_period: 30s
+    <<: [*hardening, *logging]
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${BOXES_CLOUDFLARE_TUNNEL_TOKEN:?}
+    networks:
+      - edge
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+    read_only: true
     <<: [*hardening, *logging]
 
 networks:

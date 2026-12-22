@@ -2,6 +2,7 @@
 	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import jsQR from 'jsqr';
+	import Dialog from '$lib/components/Dialog.svelte';
 	import { parseScannedTarget } from '$lib/qr';
 
 	let { open = $bindable(false) }: { open: boolean } = $props();
@@ -97,67 +98,44 @@
 	onDestroy(stopCamera);
 </script>
 
-{#if open}
-	<div class="backdrop" role="dialog" aria-modal="true" aria-label="Scan Box QR Code">
-		<div class="modal card">
-			<div class="row" style="margin-bottom:.75rem;">
-				<h2 style="margin:0; font-size:1.15rem;">Scan Box QR Code</h2>
-				<div class="spacer"></div>
-				<button class="btn btn-sm" type="button" onclick={closeModal}>Close</button>
-			</div>
+<Dialog bind:open title="Scan Box QR Code" onClose={stopCamera}>
+	{#if cameraError}
+		<div class="error-banner" style="margin-bottom:.75rem;">{cameraError}</div>
+	{/if}
 
-			{#if cameraError}
-				<div class="error-banner" style="margin-bottom:.75rem;">{cameraError}</div>
-			{/if}
-
-			{#if cameraActive}
-				<div class="viewport">
-					<video bind:this={videoEl} playsinline muted class="cam-video"></video>
-					<div class="reticle"></div>
-				</div>
-				<canvas bind:this={canvasEl} style="display:none;"></canvas>
-			{:else}
-				<div class="placeholder">
-					<button class="btn btn-primary btn-sm" type="button" onclick={startCamera}>Start Camera</button>
-				</div>
-			{/if}
-
-			{#if lastRaw}
-				<p class="muted" style="margin:.45rem 0 0; font-size:.8rem;">Read: {lastRaw}</p>
-			{/if}
-
-			<form onsubmit={jumpManual} style="margin-top:.85rem; padding-top:.8rem; border-top:1px solid var(--border);">
-				<label class="label" for="qr-jump">Or jump straight to a Box #</label>
-				<div class="row">
-					<input
-						id="qr-jump"
-						class="input"
-						style="flex:1; font-size:1.1rem; font-weight:800;"
-						bind:value={manualInput}
-						placeholder="e.g. 42"
-						inputmode="numeric"
-					/>
-					<button class="btn btn-primary" type="submit">Open</button>
-				</div>
-			</form>
+	{#if cameraActive}
+		<div class="viewport">
+			<video bind:this={videoEl} playsinline muted class="cam-video"></video>
+			<div class="reticle"></div>
 		</div>
-	</div>
-{/if}
+		<canvas bind:this={canvasEl} style="display:none;"></canvas>
+	{:else}
+		<div class="placeholder">
+			<button class="btn btn-primary btn-sm" type="button" onclick={startCamera}>Start Camera</button>
+		</div>
+	{/if}
+
+	{#if lastRaw}
+		<p class="muted" style="margin:.45rem 0 0; font-size:.8rem;">Read: {lastRaw}</p>
+	{/if}
+
+	<form onsubmit={jumpManual} style="margin-top:.85rem; padding-top:.8rem; border-top:1px solid var(--border-subtle);">
+		<label class="label" for="qr-jump">Or jump straight to a Box #</label>
+		<div class="row">
+			<input
+				id="qr-jump"
+				class="input"
+				style="flex:1; font-size:1.1rem; font-weight:800;"
+				bind:value={manualInput}
+				placeholder="e.g. 42"
+				inputmode="numeric"
+			/>
+			<button class="btn btn-primary" type="submit">Open</button>
+		</div>
+	</form>
+</Dialog>
 
 <style>
-	.backdrop {
-		position: fixed;
-		inset: 0;
-		background: rgba(15, 23, 42, 0.65);
-		display: grid;
-		place-items: center;
-		padding: 1rem;
-		z-index: 65;
-	}
-	.modal {
-		width: 100%;
-		max-width: 440px;
-	}
 	.viewport {
 		position: relative;
 		border-radius: 12px;
