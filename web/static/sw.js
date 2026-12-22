@@ -1,5 +1,5 @@
-const CACHE_NAME = 'moving-shell-v2';
-const SHARE_CACHE = 'moving-share-inbox';
+const CACHE_NAME = 'boxes-shell-v3';
+const SHARE_CACHE = 'boxes-share-inbox';
 const SHELL_URLS = ['/', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', (event) => {

@@ -21,8 +21,8 @@ var boxCardHTML string
 var searchResultsHTML string
 
 const (
-	boxCardURI     = "ui://moving/box-card.html"
-	searchBoardURI = "ui://moving/search-results.html"
+	boxCardURI     = "ui://boxes/box-card.html"
+	searchBoardURI = "ui://boxes/search-results.html"
 )
 
 const mcpInstructions = `Boxes is the central household database for moving boxes, storage locations, box contents, photos/videos, and donated/sold items. Users write or stick giant box numbers on boxes, capture photos or narrated walkthrough videos (uploaded via the Boxes PWA or Android Share → Boxes, where the server automatically watches videos, transcribes narration, and catalogs items), and use Gemini or Antigravity via MCP to search, inspect, and update them.

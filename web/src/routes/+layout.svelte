@@ -2,7 +2,7 @@
 	import '../app.css';
 	import { onDestroy, onMount } from 'svelte';
 	import { page } from '$app/stores';
-	import { apiFetch, type AuthState } from '$lib/api';
+	import { apiFetch, fetchAuthState, type AuthState } from '$lib/api';
 	import { themeStore } from '$lib/theme.svelte';
 	import QuickSnapModal from '$lib/components/QuickSnapModal.svelte';
 
@@ -34,7 +34,7 @@
 	async function loadAuth() {
 		loading = true;
 		try {
-			auth = await apiFetch<AuthState>('/api/auth/me');
+			auth = await fetchAuthState();
 			if (auth?.authenticated) {
 				refreshProgressBadge();
 			}
@@ -49,9 +49,9 @@
 		e.preventDefault();
 		devErr = '';
 		try {
-			await apiFetch('/api/auth/dev-login', {
+			await apiFetch('/auth/dev/login', {
 				method: 'POST',
-				body: JSON.stringify({ email: devEmail, next: $page.url.pathname + $page.url.search })
+				body: JSON.stringify({ email: devEmail })
 			});
 			await loadAuth();
 		} catch (err) {

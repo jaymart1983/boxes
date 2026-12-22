@@ -21,9 +21,9 @@ services:
     image: ${BOXES_DB_IMAGE:-postgres:16-bookworm}
     platform: linux/amd64
     environment:
-      POSTGRES_USER: ${BOXES_DB_USER:-moving}
+      POSTGRES_USER: ${BOXES_DB_USER:-boxes}
       POSTGRES_PASSWORD: ${BOXES_DB_PASSWORD:?}
-      POSTGRES_DB: ${BOXES_DB_NAME:-moving}
+      POSTGRES_DB: ${BOXES_DB_NAME:-boxes}
     volumes:
       - ${BOXES_PGDATA:-/mnt/cache/appdata/boxes/pgdata}:/var/lib/postgresql/data
     networks:
@@ -45,7 +45,7 @@ services:
     entrypoint: ["dbmate", "--no-dump-schema", "--migrations-dir", "/opt/boxes/db/migrations", "--wait", "--wait-timeout", "60s"]
     command: ["up"]
     environment:
-      DATABASE_URL: postgres://${BOXES_DB_USER:-moving}:${BOXES_DB_PASSWORD:?}@db:5432/${BOXES_DB_NAME:-moving}?sslmode=disable
+      DATABASE_URL: postgres://${BOXES_DB_USER:-boxes}:${BOXES_DB_PASSWORD:?}@db:5432/${BOXES_DB_NAME:-boxes}?sslmode=disable
     networks:
       - data
     depends_on:
@@ -69,7 +69,7 @@ services:
       AUTH_ALLOWED_EMAILS: ${BOXES_AUTH_ALLOWED_EMAILS:?}
       AUTH_ADMIN_EMAILS: ${BOXES_AUTH_ADMIN_EMAILS:?}
       AUTH_SESSION_DAYS: ${BOXES_AUTH_SESSION_DAYS:-60}
-      DATABASE_URL: postgres://${BOXES_DB_USER:-moving}:${BOXES_DB_PASSWORD:?}@db:5432/${BOXES_DB_NAME:-moving}?sslmode=disable
+      DATABASE_URL: postgres://${BOXES_DB_USER:-boxes}:${BOXES_DB_PASSWORD:?}@db:5432/${BOXES_DB_NAME:-boxes}?sslmode=disable
       MEDIA_DIR: /data/media
       MAX_UPLOAD_MB: ${BOXES_MAX_UPLOAD_MB:-1024}
       GEMINI_API_KEY: ${BOXES_GEMINI_API_KEY:-}

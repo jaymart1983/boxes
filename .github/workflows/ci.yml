@@ -40,13 +40,13 @@ jobs:
       postgres:
         image: postgres:16-bookworm
         env:
-          POSTGRES_USER: moving
+          POSTGRES_USER: boxes
           POSTGRES_PASSWORD: testpassword
-          POSTGRES_DB: moving_test
+          POSTGRES_DB: boxes_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U moving -d moving_test"
+          --health-cmd="pg_isready -U boxes -d boxes_test"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
@@ -68,7 +68,7 @@ jobs:
           chmod +x /tmp/dbmate
       - name: Apply SQL migrations & verify 5-role auth isolation
         env:
-          DATABASE_URL: postgres://moving:testpassword@127.0.0.1:5432/moving_test?sslmode=disable
+          DATABASE_URL: postgres://boxes:testpassword@127.0.0.1:5432/boxes_test?sslmode=disable
         run: |
           /tmp/dbmate --no-dump-schema --migrations-dir db/migrations up
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "
@@ -85,7 +85,7 @@ jobs:
           "
       - name: Go vet & race tests against PostgreSQL 16
         env:
-          TEST_DATABASE_URL: postgres://moving:testpassword@127.0.0.1:5432/moving_test?sslmode=disable
+          TEST_DATABASE_URL: postgres://boxes:testpassword@127.0.0.1:5432/boxes_test?sslmode=disable
         run: |
           go vet -mod=vendor ./cmd/... ./internal/...
           go test -mod=vendor -race -v ./cmd/... ./internal/...

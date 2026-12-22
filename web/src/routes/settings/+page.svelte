@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { apiFetch, type AuthState } from '$lib/api';
+	import { apiFetch, fetchAuthState, type AuthState } from '$lib/api';
 	import ThemePicker from '$lib/components/ThemePicker.svelte';
 
 	interface PatRow {
@@ -42,7 +42,7 @@
 	async function load() {
 		try {
 			const [me, mcpRes] = await Promise.all([
-				apiFetch<AuthState>('/api/auth/me'),
+				fetchAuthState(),
 				apiFetch<{ mcp_url: string; clients: OAuthClientRow[]; pats: PatRow[] }>('/api/settings/mcp')
 			]);
 			auth = me;

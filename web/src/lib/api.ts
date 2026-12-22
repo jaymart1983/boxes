@@ -201,6 +201,32 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 	return (await res.json()) as T;
 }
 
+export async function fetchAuthState(): Promise<AuthState> {
+	const [me, caps] = await Promise.all([
+		apiFetch<{ authenticated: boolean; app_name?: string; dev_login?: boolean; user?: AuthUser | null }>('/api/me'),
+		apiFetch<{
+			google_enabled: boolean;
+			dev_login_enabled: boolean;
+			ai_enabled: boolean;
+			ai_auto_analyze: boolean;
+			ai_model: string;
+			public_origin: string;
+			app_name: string;
+		}>('/api/capabilities')
+	]);
+	return {
+		authenticated: Boolean(me.authenticated),
+		google_enabled: Boolean(caps.google_enabled),
+		dev_login_enabled: Boolean(caps.dev_login_enabled ?? me.dev_login),
+		ai_enabled: Boolean(caps.ai_enabled),
+		ai_auto_analyze: Boolean(caps.ai_auto_analyze),
+		ai_model: caps.ai_model,
+		public_origin: caps.public_origin,
+		app_name: me.app_name || caps.app_name || 'Boxes',
+		user: me.user ?? null
+	};
+}
+
 export function formatBoxNumber(num: number | null, shortCode: string): string {
 	return num !== null ? `#${num}` : `TAG ${shortCode}`;
 }

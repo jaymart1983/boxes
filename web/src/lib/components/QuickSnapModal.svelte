@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { apiFetch, type AuthState, type StorageLocation } from '$lib/api';
+	import { apiFetch, fetchAuthState, type StorageLocation } from '$lib/api';
 	import Dialog from '$lib/components/Dialog.svelte';
 	import { formatBytes, uploadMediaFile, type UploadProgress } from '$lib/upload';
 
@@ -49,7 +49,7 @@
 			apiFetch<{ locations: StorageLocation[] }>('/api/locations')
 				.then((r) => (locations = r.locations))
 				.catch(() => {});
-			apiFetch<AuthState>('/api/auth/me')
+			fetchAuthState()
 				.then((me) => {
 					aiEnabled = Boolean(me.ai_enabled);
 					autoAnalyze = Boolean(me.ai_auto_analyze ?? me.ai_enabled);

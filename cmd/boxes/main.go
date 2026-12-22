@@ -101,7 +101,7 @@ func main() {
 		Mux:             mux,
 		WebFS:           webFS,
 		Logger:          logger,
-		ExtraCSRFExempt: []string{"/api/uploads/t/", "/api/auth/dev-login"},
+		ExtraCSRFExempt: []string{"/api/uploads/t/"},
 	}); err != nil {
 		logger.Error("server exited with error", "err", err)
 		os.Exit(1)

@@ -2,14 +2,14 @@
 	import { onDestroy, onMount } from 'svelte';
 	import {
 		apiFetch,
+		fetchAuthState,
 		formatBoxNumber,
-		type AuthState,
 		type MediaAsset,
 		type StorageLocation
 	} from '$lib/api';
 	import { formatBytes, uploadMediaFile } from '$lib/upload';
 
-	const SHARE_CACHE = 'moving-share-inbox';
+	const SHARE_CACHE = 'boxes-share-inbox';
 
 	let media = $state<MediaAsset[]>([]);
 	let recentAi = $state<MediaAsset[]>([]);
@@ -42,7 +42,7 @@
 	async function load() {
 		try {
 			const [me, mRes, recentRes, lRes] = await Promise.all([
-				apiFetch<AuthState>('/api/auth/me'),
+				fetchAuthState(),
 				apiFetch<{ media: MediaAsset[] }>('/api/media?scope=inbox&limit=80'),
 				apiFetch<{ media: MediaAsset[] }>('/api/media?limit=15'),
 				apiFetch<{ locations: StorageLocation[] }>('/api/locations')

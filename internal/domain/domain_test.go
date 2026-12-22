@@ -132,7 +132,7 @@ func TestPostgresEndToEndAPIAndMCP(t *testing.T) {
 	handler := server.NewHandler(server.Options{
 		Config:          cfg,
 		Mux:             mux,
-		ExtraCSRFExempt: []string{"/api/uploads/t/", "/api/auth/dev-login"},
+		ExtraCSRFExempt: []string{"/api/uploads/t/"},
 	})
 
 	// 1. Healthz works unauthenticated
@@ -213,7 +213,7 @@ func TestPostgresEndToEndAPIAndMCP(t *testing.T) {
 		t.Fatalf("expected Boxes icons in serverInfo: %+v", info)
 	}
 
-	resRead := callMCP(`{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"ui://moving/box-card.html"}}`)
+	resRead := callMCP(`{"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":"ui://boxes/box-card.html"}}`)
 	contents := resRead["result"].(map[string]any)["contents"].([]any)
 	if len(contents) != 1 || !strings.Contains(contents[0].(map[string]any)["text"].(string), "<!doctype html>") {
 		t.Fatalf("ui:// box-card.html missing: %+v", resRead)

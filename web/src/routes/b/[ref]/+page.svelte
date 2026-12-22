@@ -4,8 +4,8 @@
 	import { goto } from '$app/navigation';
 	import {
 		apiFetch,
+		fetchAuthState,
 		formatBoxNumber,
-		type AuthState,
 		type BoxDetail,
 		type BoxItem,
 		type StorageLocation
@@ -70,7 +70,7 @@
 		errorMsg = '';
 		try {
 			const [me, b, l] = await Promise.all([
-				apiFetch<AuthState>('/api/auth/me'),
+				fetchAuthState(),
 				apiFetch<BoxDetail>(`/api/boxes/${encodeURIComponent(refParam)}`),
 				apiFetch<{ locations: StorageLocation[] }>('/api/locations')
 			]);

@@ -31,32 +31,20 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux, authSvc *auth.Service) {
 		return authSvc.RequireAuth(h)
 	}
 
-	// Extended auth/app metadata for PWA (in addition to mwap GET /api/me & POST /auth/logout).
-	mux.HandleFunc("GET /api/auth/me", func(w http.ResponseWriter, r *http.Request) {
+	// App runtime capabilities (auth/sessions live on mwap /api/me & /auth/*).
+	mux.HandleFunc("GET /api/capabilities", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		u, err := authSvc.AuthenticateRequest(r)
-		resp := map[string]any{
-			"authenticated":   err == nil && u != nil,
-			"google_enabled":  s.Cfg.GoogleClientID != "" && s.Cfg.GoogleClientSecret != "",
+		writeJSON(w, http.StatusOK, map[string]any{
+			"google_enabled":    s.Cfg.GoogleClientID != "" && s.Cfg.GoogleClientSecret != "",
 			"dev_login_enabled": s.Cfg.DevLogin,
-			"ai_enabled":      s.Opts.AIEnabled(),
-			"ai_auto_analyze": s.Opts.AIAutoAnalyze,
-			"ai_model":        s.Opts.GeminiModel,
-			"public_origin":   s.Cfg.PublicOrigin,
-			"app_name":        s.Cfg.AppName,
-			"app_slug":        s.Cfg.AppSlug,
-			"user":            nil,
-		}
-		if err == nil && u != nil {
-			resp["user"] = u
-		}
-		writeJSON(w, http.StatusOK, resp)
+			"ai_enabled":        s.Opts.AIEnabled(),
+			"ai_auto_analyze":   s.Opts.AIAutoAnalyze,
+			"ai_model":          s.Opts.GeminiModel,
+			"public_origin":     s.Cfg.PublicOrigin,
+			"app_name":          s.Cfg.AppName,
+			"app_slug":          s.Cfg.AppSlug,
+		})
 	})
-	mux.HandleFunc("POST /api/auth/logout", authSvc.HandleLogout)
-	mux.Handle("POST /api/auth/logout-all", reqAuth(authSvc.HandleLogoutAll))
-	if s.Cfg.DevLogin {
-		mux.HandleFunc("POST /api/auth/dev-login", authSvc.HandleDevLogin)
-	}
 
 	// Boxes & items
 	mux.Handle("GET /api/boxes", reqAuth(s.handleListBoxes))
