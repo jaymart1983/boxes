@@ -47,10 +47,10 @@ openssl rand -base64 32   # BOXES_SESSION_SECRET (>= 32 bytes)
 ## 3. Configure "Sign in with Google" (Google OIDC)
 
 1. Open [Google Cloud Console](https://console.cloud.google.com/) → **APIs & Services → Credentials**.
-2. Create a dedicated **OAuth 2.0 Client ID** (Web application) for Boxes.
+2. Use the shared Homelab **OAuth 2.0 Client ID** (Web application).
 3. Add Authorized Redirect URI:
    - `https://boxes.example.com/auth/google/callback`
-4. Set `BOXES_GOOGLE_CLIENT_ID`, `BOXES_GOOGLE_CLIENT_SECRET`, `BOXES_AUTH_ALLOWED_EMAILS`, and `BOXES_AUTH_ADMIN_EMAILS` in `boxes.env`.
+4. Set `HOMELAB_GOOGLE_CLIENT_ID`, `HOMELAB_GOOGLE_CLIENT_SECRET`, `BOXES_AUTH_ALLOWED_EMAILS`, and `BOXES_AUTH_ADMIN_EMAILS` in `boxes.env`.
 
 ---
 
@@ -60,7 +60,7 @@ openssl rand -base64 32   # BOXES_SESSION_SECRET (>= 32 bytes)
 /mnt/user/appdata/boxes/ops/deploy.sh
 ```
 
-`deploy.sh` pulls `ghcr.io/jaymart1983/boxes:main`, starts PostgreSQL 16, applies `dbmate` migrations (`0001`..`0005` including the 5 least-privilege roles and `auth` schema), starts `app` and `cloudflared`, and verifies `/healthz`.
+`deploy.sh` pulls `ghcr.io/jaymart1983/boxes:main`, starts PostgreSQL 16, applies `dbmate` migrations (including the 5 least-privilege roles and `auth` schema), starts `app` and `cloudflared`, and verifies `/healthz`.
 
 ---
 
