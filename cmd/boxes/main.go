@@ -11,11 +11,11 @@ import (
 
 	boxes "github.com/jaymart1983/boxes"
 	"github.com/jaymart1983/boxes/internal/domain"
-	"github.com/jaymart1983/modular-web-app-platform/pkg/auth"
-	"github.com/jaymart1983/modular-web-app-platform/pkg/config"
-	"github.com/jaymart1983/modular-web-app-platform/pkg/db"
-	"github.com/jaymart1983/modular-web-app-platform/pkg/mcp"
-	"github.com/jaymart1983/modular-web-app-platform/pkg/server"
+	"github.com/jaymart1983/homelab-ops/platform/pkg/auth"
+	"github.com/jaymart1983/homelab-ops/platform/pkg/config"
+	"github.com/jaymart1983/homelab-ops/platform/pkg/db"
+	"github.com/jaymart1983/homelab-ops/platform/pkg/mcp"
+	"github.com/jaymart1983/homelab-ops/platform/pkg/server"
 )
 
 func main() {

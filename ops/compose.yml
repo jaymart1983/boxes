@@ -1,5 +1,5 @@
-# Boxes stack for Unraid (modular-web-app-platform: zero open host ports; dedicated cloudflared sidecar).
-# Usage: docker compose --env-file /mnt/user/appdata/homelab-google-oauth.env --env-file /mnt/user/appdata/boxes/env/boxes.env -f compose.yml up -d
+# Boxes stack for Unraid (homelab-ops/platform: zero open host ports; dedicated cloudflared sidecar).
+# Usage: docker compose --env-file /path/to/shared-google-oauth.env --env-file /path/to/boxes.env -f compose.yml up -d
 
 name: boxes
 
@@ -69,6 +69,14 @@ services:
       AUTH_ALLOWED_EMAILS: ${BOXES_AUTH_ALLOWED_EMAILS:?}
       AUTH_ADMIN_EMAILS: ${BOXES_AUTH_ADMIN_EMAILS:?}
       AUTH_SESSION_DAYS: ${BOXES_AUTH_SESSION_DAYS:-60}
+      AUTH_START_RATE_LIMIT: ${BOXES_AUTH_START_RATE_LIMIT:-20}
+      AUTH_SSO_TRUSTED_ISSUERS: ${BOXES_AUTH_SSO_TRUSTED_ISSUERS:-}
+      AUTH_SSO_APPS: ${BOXES_AUTH_SSO_APPS:-}
+      AUTH_SSO_ALLOWED_TARGETS: ${BOXES_AUTH_SSO_ALLOWED_TARGETS:-}
+      AUTH_SSO_ISSUER_ENABLED: ${BOXES_AUTH_SSO_ISSUER_ENABLED:-}
+      TURNSTILE_SITE_KEY: ${BOXES_TURNSTILE_SITE_KEY:-}
+      TURNSTILE_SECRET_KEY: ${BOXES_TURNSTILE_SECRET_KEY:-}
+      MCP_GATEWAY_ISSUER: ${BOXES_MCP_GATEWAY_ISSUER:-}
       DATABASE_URL: postgres://${BOXES_DB_USER:-boxes}:${BOXES_DB_PASSWORD:?}@db:5432/${BOXES_DB_NAME:-boxes}?sslmode=disable
       MEDIA_DIR: /data/media
       MAX_UPLOAD_MB: ${BOXES_MAX_UPLOAD_MB:-1024}

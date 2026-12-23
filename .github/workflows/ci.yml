@@ -10,6 +10,29 @@ permissions:
   packages: write
 
 jobs:
+  privacy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Private blocked-terms privacy scan
+        if: env.HAS_OPS_TOKEN == 'true'
+        env:
+          HAS_OPS_TOKEN: ${{ secrets.HOMELAB_OPS_READ_TOKEN != '' }}
+          HOMELAB_OPS_READ_TOKEN: ${{ secrets.HOMELAB_OPS_READ_TOKEN }}
+        run: |
+          TMP_OPS="$(mktemp -d)"
+          trap 'rm -rf "$TMP_OPS"' EXIT
+          git clone --depth 1 --quiet \
+            "https://x-access-token:${HOMELAB_OPS_READ_TOKEN}@github.com/jaymart1983/homelab-ops.git" \
+            "$TMP_OPS"
+          python3 "$TMP_OPS/bin/privacy-scan" --working-tree .
+
   web:
     runs-on: ubuntu-latest
     defaults:

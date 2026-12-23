@@ -27,6 +27,7 @@
     "vite": "^6.2.1"
   },
   "dependencies": {
+    "@mwap/ui": "file:./vendor/mwap-ui/kit",
     "jsqr": "^1.4.0",
     "leaflet": "^1.9.4",
     "uqr": "^0.1.3"

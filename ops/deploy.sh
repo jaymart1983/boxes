@@ -3,7 +3,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${BOXES_ENV_FILE:-/mnt/user/appdata/boxes/env/boxes.env}"
-SHARED_OAUTH_ENV="${HOMELAB_GOOGLE_OAUTH_ENV:-/mnt/user/appdata/homelab-google-oauth.env}"
+APPDATA_ROOT="$(dirname "$(dirname "$(dirname "$ENV_FILE")")")"
+SHARED_OAUTH_ENV="${HOMELAB_GOOGLE_OAUTH_ENV:-${APPDATA_ROOT}/homelab-google-oauth.env}"
 
 dc() {
   local env_args=()

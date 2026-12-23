@@ -1,6 +1,6 @@
 # Boxes
 
-Self-hosted moving and storage inventory web app & Android/iOS PWA built on **`modular-web-app-platform`** (**Go + CSS `@layer` + SvelteKit 5 + PostgreSQL 16 + Cloudflare Tunnel**), featuring giant-number Avery QR labels, 16 MB chunked video uploads, server-side Gemini multimodal photo/video cataloging, donated/sold tracking, Google OIDC sign-in, and a 1-click OAuth 2.1 + Bearer-token MCP server (`Boxes`) with interactive `ui://` MCP Apps.
+Self-hosted moving and storage inventory web app & Android/iOS PWA built on **`homelab-ops/platform`** (**Go + CSS `@layer` + SvelteKit 5 + `@mwap/ui` + PostgreSQL 16 + Cloudflare Tunnel**), featuring giant-number Avery QR labels, 16 MB chunked video uploads, server-side Gemini multimodal photo/video cataloging, donated/sold tracking, Google OIDC + federated Ed25519 SSO sign-in, optional Cloudflare Turnstile, and a 1-click OAuth 2.1 + Bearer-token MCP server (`Boxes`) with interactive `ui://` MCP Apps.
 
 ## Key Features
 - **Single Lightweight Go Binary + Embedded SvelteKit 5 PWA:** Low RAM footprint, non-root `read_only` container with dedicated `cloudflared` sidecar and zero published host ports.
