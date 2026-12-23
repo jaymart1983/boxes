@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/jaymart1983/modular-web-app-platform/pkg/mcp"
+	"github.com/jaymart1983/homelab-ops/platform/pkg/mcp"
 )
 
 //go:embed ui_apps/box-card.html
@@ -56,9 +56,9 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	var icons []mcp.Icon
 	if origin != "" {
 		icons = []mcp.Icon{
-			{Src: origin + "/icons/icon-512.png", MIMEType: "image/png", Sizes: []string{"512x512"}},
-			{Src: origin + "/icons/icon-192.png", MIMEType: "image/png", Sizes: []string{"192x192"}},
-			{Src: origin + "/icon.svg", MIMEType: "image/svg+xml", Sizes: []string{"any"}},
+			{Src: origin + "/mcp-icon.png", MIMEType: "image/png", Sizes: []string{"512x512"}},
+			{Src: origin + "/icon-192.png", MIMEType: "image/png", Sizes: []string{"192x192"}},
+			{Src: origin + "/logo.svg", MIMEType: "image/svg+xml", Sizes: []string{"any"}},
 		}
 	}
 	srv.SetServerInfo(mcp.ServerInfo{

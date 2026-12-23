@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Multi-stage hardened Go + SvelteKit 5 + ffmpeg container for Boxes (modular-web-app-platform).
+# Multi-stage hardened Go + SvelteKit 5 + ffmpeg container for Boxes (homelab-ops/platform).
 
 ARG GO_IMAGE=golang:1.26-bookworm
 ARG NODE_IMAGE=node:22-bookworm-slim
@@ -12,6 +12,7 @@ FROM ${DBMATE_IMAGE} AS dbmate
 FROM ${NODE_IMAGE} AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
+COPY web/vendor ./vendor
 RUN npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build

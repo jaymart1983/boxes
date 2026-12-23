@@ -1,6 +1,6 @@
 // Package domain implements Boxes inventory, storage locations, dispositions,
 // chunked media uploads, ffmpeg processing, Gemini multimodal auto-analysis,
-// and MCP tools/UI Apps on top of modular-web-app-platform.
+// and MCP tools/UI Apps on top of homelab-ops/platform.
 package domain
 
 import "time"

@@ -17,8 +17,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/jaymart1983/modular-web-app-platform/pkg/config"
-	"github.com/jaymart1983/modular-web-app-platform/pkg/security"
+	"github.com/jaymart1983/homelab-ops/platform/pkg/config"
+	"github.com/jaymart1983/homelab-ops/platform/pkg/security"
 )
 
 const (

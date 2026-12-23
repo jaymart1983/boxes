@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/jackc/pgx/v5 v5.13.0
-	github.com/jaymart1983/modular-web-app-platform v0.1.1
+	github.com/jaymart1983/homelab-ops/platform v0.8.0
 	golang.org/x/image v0.27.0
 )
 
@@ -16,5 +16,3 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 )
-
-replace github.com/jaymart1983/modular-web-app-platform => ../modular-web-app-platform

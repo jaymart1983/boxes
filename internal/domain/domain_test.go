@@ -9,15 +9,17 @@ import (
 	"image/jpeg"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/jaymart1983/modular-web-app-platform/pkg/auth"
-	"github.com/jaymart1983/modular-web-app-platform/pkg/config"
-	"github.com/jaymart1983/modular-web-app-platform/pkg/db"
-	"github.com/jaymart1983/modular-web-app-platform/pkg/mcp"
-	"github.com/jaymart1983/modular-web-app-platform/pkg/server"
+	"github.com/jaymart1983/homelab-ops/platform/pkg/auth"
+	"github.com/jaymart1983/homelab-ops/platform/pkg/config"
+	"github.com/jaymart1983/homelab-ops/platform/pkg/db"
+	"github.com/jaymart1983/homelab-ops/platform/pkg/mcp"
+	"github.com/jaymart1983/homelab-ops/platform/pkg/server"
 )
 
 func makeTestJPEG(t *testing.T, w, h int, c color.RGBA) []byte {
@@ -227,4 +229,277 @@ func TestPostgresEndToEndAPIAndMCP(t *testing.T) {
 
 	// Clean up test box
 	_ = doAuthReq(http.MethodDelete, "/api/boxes/901", "")
+}
+
+func TestBrandingAssetsUnauthenticated(t *testing.T) {
+	cfg, err := config.Load(func(k string) (string, bool) {
+		m := map[string]string{
+			"APP_SLUG":             "boxes",
+			"APP_NAME":             "Boxes",
+			"APP_PUBLIC_ORIGIN":    "https://boxes.example.com",
+			"APP_SESSION_KEY":      strings.Repeat("k", 32),
+			"GOOGLE_CLIENT_ID":     "gid",
+			"GOOGLE_CLIENT_SECRET": "gsec",
+			"AUTH_ALLOWED_EMAILS":  "alice@example.com",
+		}
+		v, ok := m[k]
+		return v, ok
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	authStore := auth.NewMemoryStore()
+	authSvc := auth.NewService(cfg, authStore, nil)
+	mcpSrv := mcp.NewServer(cfg, mcp.NewMemoryStore(), authSvc, authStore)
+	domSvc := NewService(nil, cfg, Options{}, nil)
+	domSvc.RegisterMCP(mcpSrv)
+
+	mux := http.NewServeMux()
+	authSvc.RegisterRoutes(mux)
+	mcpSrv.RegisterRoutes(mux)
+	domSvc.RegisterRoutes(mux, authSvc)
+
+	handler := server.NewHandler(server.Options{
+		Config:          cfg,
+		Mux:             mux,
+		WebFS:           os.DirFS("../../web/static"),
+		ExtraCSRFExempt: []string{"/api/uploads/t/"},
+	})
+
+	assets := []struct {
+		path        string
+		wantCTPrefx string
+	}{
+		{"/logo.svg", "image/svg+xml"},
+		{"/favicon.svg", "image/svg+xml"},
+		{"/favicon.ico", "image/"},
+		{"/apple-touch-icon.png", "image/png"},
+		{"/mcp-icon.png", "image/png"},
+		{"/icon-192.png", "image/png"},
+		{"/icon-512.png", "image/png"},
+		{"/manifest.webmanifest", ""},
+	}
+	for _, tc := range assets {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "https://boxes.example.com"+tc.path, nil)
+		req.Host = "boxes.example.com"
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200, got %d", tc.path, rec.Code)
+		}
+		ct := rec.Header().Get("Content-Type")
+		if strings.HasPrefix(ct, "text/html") {
+			t.Fatalf("GET %s fell through to HTML (%q)", tc.path, ct)
+		}
+		if tc.wantCTPrefx != "" && !strings.HasPrefix(ct, tc.wantCTPrefx) {
+			t.Fatalf("GET %s expected Content-Type prefix %q, got %q", tc.path, tc.wantCTPrefx, ct)
+		}
+	}
+}
+
+func TestSSOHandoffTurnstileAndMCPGateway(t *testing.T) {
+	// Mock Cloudflare Turnstile verification endpoint.
+	turnstileSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		ok := r.FormValue("response") == "valid-turnstile-token"
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": ok})
+	}))
+	defer turnstileSrv.Close()
+
+	// Mock trusted SSO issuer (hub.example.com) serving /.well-known/jwks.json.
+	ssoSigner, err := auth.NewSSOSigner("https://hub.example.com", []byte(strings.Repeat("h", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ssoJWKSMux := http.NewServeMux()
+	ssoJWKSMux.HandleFunc("GET /.well-known/jwks.json", ssoSigner.HandleJWKS)
+	ssoJWKSSrv := httptest.NewServer(ssoJWKSMux)
+	defer ssoJWKSSrv.Close()
+
+	// Mock MCP Gateway JWKS issuer (mcp.example.com).
+	gwSigner, err := mcp.NewGatewaySigner("https://mcp.example.com", []byte(strings.Repeat("g", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gwJWKSMux := http.NewServeMux()
+	gwJWKSMux.HandleFunc("GET /.well-known/jwks.json", gwSigner.HandleJWKS)
+	gwJWKSSrv := httptest.NewServer(gwJWKSMux)
+	defer gwJWKSSrv.Close()
+
+	cfg, err := config.Load(func(k string) (string, bool) {
+		m := map[string]string{
+			"APP_SLUG":                 "boxes",
+			"APP_NAME":                 "Boxes",
+			"APP_PUBLIC_ORIGIN":        "https://boxes.example.com",
+			"APP_SESSION_KEY":          strings.Repeat("b", 32),
+			"GOOGLE_CLIENT_ID":         "google-cid",
+			"GOOGLE_CLIENT_SECRET":     "google-secret",
+			"AUTH_ALLOWED_EMAILS":      "alice@example.com",
+			"AUTH_ADMIN_EMAILS":        "alice@example.com",
+			"AUTH_SSO_TRUSTED_ISSUERS": "https://hub.example.com",
+			"AUTH_SSO_APPS":            "hub=https://hub.example.com|Hub,boxes=https://boxes.example.com|Boxes",
+			"TURNSTILE_SITE_KEY":       "ts-site-key",
+			"TURNSTILE_SECRET_KEY":     "ts-secret-key",
+			"TURNSTILE_VERIFY_URL":     turnstileSrv.URL,
+			"MCP_GATEWAY_ISSUER":       "https://mcp.example.com",
+			"MCP_GATEWAY_JWKS_URL":     gwJWKSSrv.URL + "/.well-known/jwks.json",
+		}
+		v, ok := m[k]
+		return v, ok
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	authStore := auth.NewMemoryStore()
+	authSvc := auth.NewService(cfg, authStore, nil)
+	authSvc.SSOVerifier().SetIssuerJWKSURL("https://hub.example.com", ssoJWKSSrv.URL+"/.well-known/jwks.json")
+
+	mcpSrv := mcp.NewServer(cfg, mcp.NewMemoryStore(), authSvc, authStore)
+	mcpSrv.SetGatewayHTTPClient(gwJWKSSrv.Client())
+	domSvc := NewService(nil, cfg, Options{}, nil)
+	domSvc.RegisterMCP(mcpSrv)
+
+	mux := http.NewServeMux()
+	authSvc.RegisterRoutes(mux)
+	mcpSrv.RegisterRoutes(mux)
+	domSvc.RegisterRoutes(mux, authSvc)
+
+	handler := server.NewHandler(server.Options{
+		Config:          cfg,
+		Mux:             mux,
+		ExtraCSRFExempt: []string{"/api/uploads/t/"},
+	})
+
+	// 1. /auth/config & unauthenticated /api/me advertise Turnstile & SSO without auth.
+	recCfg := httptest.NewRecorder()
+	handler.ServeHTTP(recCfg, httptest.NewRequest(http.MethodGet, "https://boxes.example.com/auth/config", nil))
+	if recCfg.Code != http.StatusOK {
+		t.Fatalf("/auth/config failed: %d", recCfg.Code)
+	}
+	var authCfg struct {
+		TurnstileEnabled bool   `json:"turnstile_enabled"`
+		TurnstileSiteKey string `json:"turnstile_site_key"`
+		SSOEnabled       bool   `json:"sso_enabled"`
+	}
+	if err := json.Unmarshal(recCfg.Body.Bytes(), &authCfg); err != nil {
+		t.Fatal(err)
+	}
+	if !authCfg.TurnstileEnabled || authCfg.TurnstileSiteKey != "ts-site-key" || !authCfg.SSOEnabled {
+		t.Fatalf("unexpected /auth/config: %+v", authCfg)
+	}
+
+	// 2. Turnstile gates /auth/google/start (403 without token, 302 with valid token).
+	recNoTS := httptest.NewRecorder()
+	handler.ServeHTTP(recNoTS, httptest.NewRequest(http.MethodGet, "https://boxes.example.com/auth/google/start", nil))
+	if recNoTS.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on /auth/google/start without Turnstile token, got %d", recNoTS.Code)
+	}
+
+	form := url.Values{
+		"next":                  {"/locations"},
+		"cf-turnstile-response": {"valid-turnstile-token"},
+	}
+	reqWithTS := httptest.NewRequest(http.MethodPost, "https://boxes.example.com/auth/google/start", strings.NewReader(form.Encode()))
+	reqWithTS.Host = "boxes.example.com"
+	reqWithTS.Header.Set("Origin", "https://boxes.example.com")
+	reqWithTS.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recWithTS := httptest.NewRecorder()
+	handler.ServeHTTP(recWithTS, reqWithTS)
+	if recWithTS.Code != http.StatusFound || !strings.HasPrefix(recWithTS.Header().Get("Location"), "https://accounts.google.com/") {
+		t.Fatalf("expected 302 to Google with valid Turnstile token, got %d loc=%q", recWithTS.Code, recWithTS.Header().Get("Location"))
+	}
+
+	// 3. Turnstile MUST NOT gate /.well-known/*, /mcp, /register, /token, or /healthz.
+	for _, path := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server", "/.well-known/jwks.json", "/healthz"} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://boxes.example.com"+path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s expected 200 (exempt from Turnstile), got %d", path, rec.Code)
+		}
+	}
+	recMCPUnauth := httptest.NewRecorder()
+	reqMCPUnauth := httptest.NewRequest(http.MethodPost, "https://boxes.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+	reqMCPUnauth.Host = "boxes.example.com"
+	handler.ServeHTTP(recMCPUnauth, reqMCPUnauth)
+	if recMCPUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("POST /mcp unauth expected 401 (not Turnstile 403), got %d", recMCPUnauth.Code)
+	}
+	for _, path := range []string{"/register", "/token"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "https://boxes.example.com"+path, strings.NewReader(`{}`))
+		req.Host = "boxes.example.com"
+		req.Header.Set("Content-Type", "application/json")
+		handler.ServeHTTP(rec, req)
+		if rec.Code == http.StatusForbidden {
+			t.Fatalf("POST %s must not return Turnstile 403, got 403: %s", path, rec.Body.String())
+		}
+	}
+
+	// 4. Valid Ed25519 SSO handoff logs in allowlisted user, exposes sso_apps on /api/me, and rejects replay.
+	handoffTok, err := ssoSigner.MintHandoffToken("https://boxes.example.com", "google-sub-alice", "alice@example.com", "Alice", 45*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handoffQuery := "/auth/sso/handoff?token=" + url.QueryEscape(handoffTok) + "&next=" + url.QueryEscape("/labels")
+	recHandoff := httptest.NewRecorder()
+	handler.ServeHTTP(recHandoff, httptest.NewRequest(http.MethodGet, "https://boxes.example.com"+handoffQuery, nil))
+	if recHandoff.Code != http.StatusSeeOther || recHandoff.Header().Get("Location") != "/labels" {
+		t.Fatalf("SSO handoff expected 303 -> /labels, got %d loc=%q body=%s", recHandoff.Code, recHandoff.Header().Get("Location"), recHandoff.Body.String())
+	}
+	var sessCookie *http.Cookie
+	for _, c := range recHandoff.Result().Cookies() {
+		if c.Name == "__Host-boxes_session" {
+			sessCookie = c
+		}
+	}
+	if sessCookie == nil {
+		t.Fatal("missing __Host-boxes_session cookie after SSO handoff")
+	}
+
+	// Replaying the same single-use JTI must fail with 401.
+	recReplay := httptest.NewRecorder()
+	handler.ServeHTTP(recReplay, httptest.NewRequest(http.MethodGet, "https://boxes.example.com"+handoffQuery, nil))
+	if recReplay.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on SSO handoff replay, got %d", recReplay.Code)
+	}
+
+	// Authenticated /api/me includes sso_apps for AppSwitcher.
+	reqMe := httptest.NewRequest(http.MethodGet, "https://boxes.example.com/api/me", nil)
+	reqMe.AddCookie(sessCookie)
+	recMe := httptest.NewRecorder()
+	handler.ServeHTTP(recMe, reqMe)
+	if recMe.Code != http.StatusOK {
+		t.Fatalf("authenticated /api/me failed: %d", recMe.Code)
+	}
+	var meOut struct {
+		Authenticated bool             `json:"authenticated"`
+		SSOApps       []map[string]any `json:"sso_apps"`
+	}
+	if err := json.Unmarshal(recMe.Body.Bytes(), &meOut); err != nil {
+		t.Fatal(err)
+	}
+	if !meOut.Authenticated || len(meOut.SSOApps) != 2 {
+		t.Fatalf("expected authenticated /api/me with 2 sso_apps, got %+v", meOut)
+	}
+
+	// 5. MCP_GATEWAY_ISSUER signed JWT works on /mcp and advertises Section 4.3 icons (/mcp-icon.png, /logo.svg).
+	gwTok, err := gwSigner.MintAssertion("https://boxes.example.com/mcp", "google-sub-alice", "alice@example.com", "Alice", "gemini-client", []string{mcp.ScopeRead}, 60*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqGW := httptest.NewRequest(http.MethodPost, "https://boxes.example.com/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+	reqGW.Host = "boxes.example.com"
+	reqGW.Header.Set("Content-Type", "application/json")
+	reqGW.Header.Set("Authorization", "Bearer "+gwTok)
+	recGW := httptest.NewRecorder()
+	handler.ServeHTTP(recGW, reqGW)
+	if recGW.Code != http.StatusOK {
+		t.Fatalf("MCP Gateway initialize failed: %d %s", recGW.Code, recGW.Body.String())
+	}
+	if !strings.Contains(recGW.Body.String(), "/mcp-icon.png") || !strings.Contains(recGW.Body.String(), "/logo.svg") {
+		t.Fatalf("expected /mcp-icon.png and /logo.svg in serverInfo.icons, got %s", recGW.Body.String())
+	}
 }

@@ -1,19 +1,21 @@
-export interface AuthUser {
-	id: string | number;
-	email: string;
-	display_name: string;
-	avatar_url: string;
-	role: string;
-}
+import type { SSOApp, SessionUser } from '@mwap/ui';
+
+export type { SSOApp };
+export type AuthUser = SessionUser;
 
 export interface AuthState {
 	authenticated: boolean;
 	google_enabled: boolean;
 	dev_login_enabled: boolean;
+	turnstile_enabled: boolean;
+	turnstile_site_key: string;
+	sso_enabled: boolean;
+	sso_apps: SSOApp[];
 	ai_enabled?: boolean;
 	ai_auto_analyze?: boolean;
 	ai_model?: string;
 	public_origin: string;
+	app_slug: string;
 	app_name: string;
 	user: AuthUser | null;
 }
@@ -203,7 +205,17 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 
 export async function fetchAuthState(): Promise<AuthState> {
 	const [me, caps] = await Promise.all([
-		apiFetch<{ authenticated: boolean; app_name?: string; dev_login?: boolean; user?: AuthUser | null }>('/api/me'),
+		apiFetch<{
+			authenticated: boolean;
+			app_slug?: string;
+			app_name?: string;
+			dev_login?: boolean;
+			turnstile_enabled?: boolean;
+			turnstile_site_key?: string;
+			sso_enabled?: boolean;
+			sso_apps?: SSOApp[];
+			user?: AuthUser | null;
+		}>('/api/me'),
 		apiFetch<{
 			google_enabled: boolean;
 			dev_login_enabled: boolean;
@@ -218,10 +230,15 @@ export async function fetchAuthState(): Promise<AuthState> {
 		authenticated: Boolean(me.authenticated),
 		google_enabled: Boolean(caps.google_enabled),
 		dev_login_enabled: Boolean(caps.dev_login_enabled ?? me.dev_login),
+		turnstile_enabled: Boolean(me.turnstile_enabled),
+		turnstile_site_key: me.turnstile_site_key ?? '',
+		sso_enabled: Boolean(me.sso_enabled),
+		sso_apps: Array.isArray(me.sso_apps) ? me.sso_apps : [],
 		ai_enabled: Boolean(caps.ai_enabled),
 		ai_auto_analyze: Boolean(caps.ai_auto_analyze),
 		ai_model: caps.ai_model,
 		public_origin: caps.public_origin,
+		app_slug: me.app_slug || 'boxes',
 		app_name: me.app_name || caps.app_name || 'Boxes',
 		user: me.user ?? null
 	};

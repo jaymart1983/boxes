@@ -1,6 +1,6 @@
 # Self-Hosting & Setup Guide (Unraid + Cloudflare Tunnel Sidecar + Google OIDC + MCP)
 
-This guide covers deploying **Boxes** (`jaymart1983/boxes`) on Unraid (or any Linux Docker host) aligned with `modular-web-app-platform` and `homelab-ops` standards: zero open inbound ports, dedicated `cloudflared` sidecar, `BOXES_*` host env bridge, federated Google Sign-In, and 1-click OAuth 2.1 MCP.
+This guide covers deploying **Boxes** (`jaymart1983/boxes`) on Unraid (or any Linux Docker host) aligned with `homelab-ops/platform` and `homelab-ops` standards: zero open inbound ports, dedicated `cloudflared` sidecar, `BOXES_*` host env bridge, federated Google Sign-In + Ed25519 SSO handoff, optional Cloudflare Turnstile, and 1-click OAuth 2.1 MCP.
 
 ---
 
@@ -50,7 +50,8 @@ openssl rand -base64 32   # BOXES_SESSION_SECRET (>= 32 bytes)
 2. Use the shared Homelab **OAuth 2.0 Client ID** (Web application).
 3. Add Authorized Redirect URI:
    - `https://boxes.example.com/auth/google/callback`
-4. Store `HOMELAB_GOOGLE_CLIENT_ID` and `HOMELAB_GOOGLE_CLIENT_SECRET` in the shared `/mnt/user/appdata/homelab-google-oauth.env` (or in `boxes.env` for standalone installs), and set `BOXES_AUTH_ALLOWED_EMAILS` and `BOXES_AUTH_ADMIN_EMAILS` in `boxes.env`.
+4. Store `HOMELAB_GOOGLE_CLIENT_ID` and `HOMELAB_GOOGLE_CLIENT_SECRET` in your host's shared OAuth env file (`HOMELAB_GOOGLE_OAUTH_ENV`, defaulting to `homelab-google-oauth.env` alongside the app's parent directory, or directly in `boxes.env` for standalone installs), and set `BOXES_AUTH_ALLOWED_EMAILS` and `BOXES_AUTH_ADMIN_EMAILS` in `boxes.env`.
+5. *(Optional)* To enable federated Ed25519 SSO handoff, App Switcher, Cloudflare Turnstile on human sign-in, or central MCP Gateway federation, configure `BOXES_AUTH_SSO_TRUSTED_ISSUERS`, `BOXES_AUTH_SSO_APPS`, `BOXES_TURNSTILE_SITE_KEY`, `BOXES_TURNSTILE_SECRET_KEY`, and `BOXES_MCP_GATEWAY_ISSUER` in `boxes.env`.
 
 ---
 

@@ -1,6 +1,6 @@
 # Agent Guide — Boxes
 
-Boxes (`jaymart1983/boxes`) is a self-hosted moving and storage inventory **web app + Android/iOS PWA** built on [`modular-web-app-platform`](https://github.com/jaymart1983/modular-web-app-platform) (**Go + CSS `@layer` + SvelteKit 5 + PostgreSQL 16 + dedicated `cloudflared` sidecar**), aligned with `homelab-ops/docs/` standards.
+Boxes (`jaymart1983/boxes`) is a self-hosted moving and storage inventory **web app + Android/iOS PWA** built on `github.com/jaymart1983/homelab-ops/platform` (**Go + CSS `@layer` + SvelteKit 5 + `@mwap/ui` + PostgreSQL 16 + dedicated `cloudflared` sidecar**), aligned with `homelab-ops/docs/` standards.
 
 - Cross-app standards: `homelab-ops/docs/app-standards.md`, `domain-spec.md`, `auth-spec.md`, `mcp-spec.md`.
 - See [`docs/SETUP.md`](docs/SETUP.md) for deployment, Cloudflare Tunnel sidecar, Google OIDC, Gemini/Antigravity 1-click MCP setup, and backups.

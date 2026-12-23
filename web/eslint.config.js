@@ -31,6 +31,6 @@ export default ts.config(
 		}
 	},
 	{
-		ignores: ['build/', '.svelte-kit/', 'node_modules/', 'static/sw.js']
+		ignores: ['build/', '.svelte-kit/', 'node_modules/', 'vendor/', 'static/sw.js']
 	}
 );
