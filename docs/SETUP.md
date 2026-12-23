@@ -50,7 +50,7 @@ openssl rand -base64 32   # BOXES_SESSION_SECRET (>= 32 bytes)
 2. Use the shared Homelab **OAuth 2.0 Client ID** (Web application).
 3. Add Authorized Redirect URI:
    - `https://boxes.example.com/auth/google/callback`
-4. Set `HOMELAB_GOOGLE_CLIENT_ID`, `HOMELAB_GOOGLE_CLIENT_SECRET`, `BOXES_AUTH_ALLOWED_EMAILS`, and `BOXES_AUTH_ADMIN_EMAILS` in `boxes.env`.
+4. Store `HOMELAB_GOOGLE_CLIENT_ID` and `HOMELAB_GOOGLE_CLIENT_SECRET` in the shared `/mnt/user/appdata/homelab-google-oauth.env` (or in `boxes.env` for standalone installs), and set `BOXES_AUTH_ALLOWED_EMAILS` and `BOXES_AUTH_ADMIN_EMAILS` in `boxes.env`.
 
 ---
 

@@ -1,5 +1,5 @@
 # Boxes stack for Unraid (modular-web-app-platform: zero open host ports; dedicated cloudflared sidecar).
-# Usage: docker compose --env-file /mnt/user/appdata/boxes/env/boxes.env -f compose.yml up -d
+# Usage: docker compose --env-file /mnt/user/appdata/homelab-google-oauth.env --env-file /mnt/user/appdata/boxes/env/boxes.env -f compose.yml up -d
 
 name: boxes
 

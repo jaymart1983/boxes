@@ -3,9 +3,15 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${BOXES_ENV_FILE:-/mnt/user/appdata/boxes/env/boxes.env}"
+SHARED_OAUTH_ENV="${HOMELAB_GOOGLE_OAUTH_ENV:-/mnt/user/appdata/homelab-google-oauth.env}"
 
 dc() {
-  docker compose --env-file "$ENV_FILE" -f "${SCRIPT_DIR}/compose.yml" "$@"
+  local env_args=()
+  if [ -f "$SHARED_OAUTH_ENV" ]; then
+    env_args+=(--env-file "$SHARED_OAUTH_ENV")
+  fi
+  env_args+=(--env-file "$ENV_FILE")
+  docker compose "${env_args[@]}" -f "${SCRIPT_DIR}/compose.yml" "$@"
 }
 
 echo "[deploy] Pulling latest images..."
