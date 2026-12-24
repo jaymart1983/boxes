@@ -391,11 +391,28 @@ func TestSSOHandoffTurnstileAndMCPGateway(t *testing.T) {
 		t.Fatalf("unexpected /auth/config: %+v", authCfg)
 	}
 
-	// 2. Turnstile gates /auth/google/start (403 without token, 302 with valid token).
-	recNoTS := httptest.NewRecorder()
-	handler.ServeHTTP(recNoTS, httptest.NewRequest(http.MethodGet, "https://boxes.example.com/auth/google/start", nil))
-	if recNoTS.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 on /auth/google/start without Turnstile token, got %d", recNoTS.Code)
+	// 2. Turnstile-safe redirect on unauthenticated GET /auth/google/start & /authorize,
+	// fail-closed 403 on POST /auth/google/start without token, and 302 to Google with valid token.
+	recGetNoTS := httptest.NewRecorder()
+	handler.ServeHTTP(recGetNoTS, httptest.NewRequest(http.MethodGet, "https://boxes.example.com/auth/google/start?next=/locations", nil))
+	if recGetNoTS.Code != http.StatusFound || recGetNoTS.Header().Get("Location") != "/?next=%2Flocations" {
+		t.Fatalf("expected 302 to /?next=%%2Flocations on GET /auth/google/start without Turnstile token, got %d loc=%q", recGetNoTS.Code, recGetNoTS.Header().Get("Location"))
+	}
+
+	recAuthzNoSession := httptest.NewRecorder()
+	handler.ServeHTTP(recAuthzNoSession, httptest.NewRequest(http.MethodGet, "https://boxes.example.com/authorize?client_id=test&redirect_uri=https://client.example.com/cb&response_type=code&code_challenge=abc&code_challenge_method=S256", nil))
+	if recAuthzNoSession.Code != http.StatusFound || !strings.HasPrefix(recAuthzNoSession.Header().Get("Location"), "/?next=%2Fauthorize") {
+		t.Fatalf("expected 302 to /?next=%%2Fauthorize... on unauthenticated GET /authorize with Turnstile enabled, got %d loc=%q", recAuthzNoSession.Code, recAuthzNoSession.Header().Get("Location"))
+	}
+
+	reqPostNoTS := httptest.NewRequest(http.MethodPost, "https://boxes.example.com/auth/google/start", strings.NewReader("next=%2Flocations"))
+	reqPostNoTS.Host = "boxes.example.com"
+	reqPostNoTS.Header.Set("Origin", "https://boxes.example.com")
+	reqPostNoTS.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	recPostNoTS := httptest.NewRecorder()
+	handler.ServeHTTP(recPostNoTS, reqPostNoTS)
+	if recPostNoTS.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on POST /auth/google/start without Turnstile token, got %d", recPostNoTS.Code)
 	}
 
 	form := url.Values{
