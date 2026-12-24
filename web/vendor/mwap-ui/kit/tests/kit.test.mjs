@@ -52,3 +52,13 @@ test('AppSwitcher routes federated apps through /auth/sso/launch and AppShell in
   assert.match(indexSrc, /AppSwitcher/);
   assert.match(indexSrc, /SSOApp/);
 });
+
+test('tokens.css and SignInCard enforce box-sizing: border-box on <a> and .mwap-btn to prevent width: 100% overflow', () => {
+  const tokensCss = fs.readFileSync(path.join(__dirname, '..', '..', 'tokens', 'tokens.css'), 'utf8');
+  const signInSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'SignInCard.svelte'), 'utf8');
+
+  assert.match(tokensCss, /dialog,\s*a,\s*input,\s*select,\s*textarea,\s*button\s*\{\s*box-sizing:\s*border-box;/);
+  assert.match(tokensCss, /\.mwap-btn\s*\{[^}]*box-sizing:\s*border-box;/s);
+  assert.match(signInSrc, /\.signin-google\s*\{[^}]*box-sizing:\s*border-box;/s);
+  assert.match(signInSrc, /\.signin-dev\s*\{[^}]*box-sizing:\s*border-box;/s);
+});
