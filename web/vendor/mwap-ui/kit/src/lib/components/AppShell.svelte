@@ -1,8 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import type { SessionUser, SSOApp } from '../api.js';
+	import type { SessionUser } from '../api.js';
 	import { themeStore, type SchemePref } from '../theme.svelte.js';
-	import AppSwitcher from './AppSwitcher.svelte';
 
 	export interface NavItem {
 		href: string;
@@ -16,9 +15,6 @@
 		currentPath: string;
 		navItems: NavItem[];
 		user?: SessionUser | null;
-		ssoApps?: SSOApp[];
-		apps?: SSOApp[];
-		currentSlug?: string;
 		settingsHref?: string;
 		showThemeToggle?: boolean;
 		headerActions?: Snippet;
@@ -32,17 +28,12 @@
 		currentPath,
 		navItems,
 		user = null,
-		ssoApps,
-		apps,
-		currentSlug = '',
 		settingsHref = '/settings',
 		showThemeToggle = true,
 		headerActions,
 		onLogout,
 		children
 	}: Props = $props();
-
-	const federatedApps = $derived(ssoApps ?? apps ?? []);
 
 	function isActive(href: string): boolean {
 		if (href === '/') return currentPath === '/';
@@ -140,7 +131,7 @@
 	</aside>
 
 	<div class="shell-body">
-		<header class="shell-topbar" class:has-desktop-actions={Boolean(headerActions) || federatedApps.length > 0}>
+		<header class="shell-topbar" class:has-desktop-actions={Boolean(headerActions)}>
 			<a href="/" class="brand mob-brand">
 				{#if logoSrc}
 					<img src={logoSrc} alt="" width="24" height="24" class="brand-logo" />
@@ -149,9 +140,6 @@
 			</a>
 
 			<div class="topbar-actions">
-				{#if federatedApps.length > 0}
-					<AppSwitcher apps={federatedApps} {currentSlug} align="right" />
-				{/if}
 				{#if headerActions}
 					{@render headerActions()}
 				{/if}

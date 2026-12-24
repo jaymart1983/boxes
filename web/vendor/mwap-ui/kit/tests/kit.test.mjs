@@ -37,19 +37,18 @@ test('SignInCard gates Turnstile only when site key is configured and submits cf
   assert.match(src, /\/auth\/config/);
 });
 
-test('AppSwitcher routes federated apps through /auth/sso/launch and AppShell integrates it', () => {
-  const switcherSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AppSwitcher.svelte'), 'utf8');
+test('AppShell stays standalone without AppSwitcher while SSO launcher helpers remain exported', () => {
   const shellSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AppShell.svelte'), 'utf8');
   const apiSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'api.ts'), 'utf8');
   const indexSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'index.ts'), 'utf8');
 
-  assert.match(switcherSrc, /buildSsoLaunchHref\(app\.slug\)/);
-  assert.match(switcherSrc, /role="menu"/);
-  assert.match(switcherSrc, /role="menuitem"/);
-  assert.match(shellSrc, /import AppSwitcher from '\.\/AppSwitcher\.svelte'/);
-  assert.match(shellSrc, /ssoApps/);
+  assert.equal(fs.existsSync(path.join(srcRoot, 'lib', 'components', 'AppSwitcher.svelte')), false);
+  assert.doesNotMatch(shellSrc, /AppSwitcher/);
+  assert.doesNotMatch(shellSrc, /ssoApps/);
+  assert.doesNotMatch(indexSrc, /AppSwitcher/);
+  assert.match(apiSrc, /export function buildSsoLaunchHref/);
   assert.match(apiSrc, /\/auth\/sso\/launch\?/);
-  assert.match(indexSrc, /AppSwitcher/);
+  assert.match(indexSrc, /buildSsoLaunchHref/);
   assert.match(indexSrc, /SSOApp/);
 });
 
