@@ -14,7 +14,6 @@ export { createStreamHub, type StreamHub, type StreamMessage } from './stream.js
 export { parseMarkdownBlocks, type MarkdownBlock } from './markdown.js';
 
 export { default as AppShell, type NavItem } from './components/AppShell.svelte';
-export { default as AppSwitcher } from './components/AppSwitcher.svelte';
 export { default as Dialog } from './components/Dialog.svelte';
 export { default as ThemePicker } from './components/ThemePicker.svelte';
 export { default as SignInCard } from './components/SignInCard.svelte';

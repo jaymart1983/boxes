@@ -483,7 +483,7 @@ func TestSSOHandoffTurnstileAndMCPGateway(t *testing.T) {
 		t.Fatalf("expected 401 on SSO handoff replay, got %d", recReplay.Code)
 	}
 
-	// Authenticated /api/me includes sso_apps for AppSwitcher.
+	// Authenticated /api/me includes backend SSO status & configured sso_apps.
 	reqMe := httptest.NewRequest(http.MethodGet, "https://boxes.example.com/api/me", nil)
 	reqMe.AddCookie(sessCookie)
 	recMe := httptest.NewRecorder()

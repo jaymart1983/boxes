@@ -111,8 +111,6 @@
 		{currentPath}
 		{navItems}
 		user={auth.user}
-		ssoApps={auth.sso_apps}
-		currentSlug={auth.app_slug || 'boxes'}
 		onLogout={handleLogout}
 	>
 		{#snippet headerActions()}

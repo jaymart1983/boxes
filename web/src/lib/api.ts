@@ -1,6 +1,5 @@
-import type { SSOApp, SessionUser } from '@mwap/ui';
+import type { SessionUser } from '@mwap/ui';
 
-export type { SSOApp };
 export type AuthUser = SessionUser;
 
 export interface AuthState {
@@ -10,7 +9,6 @@ export interface AuthState {
 	turnstile_enabled: boolean;
 	turnstile_site_key: string;
 	sso_enabled: boolean;
-	sso_apps: SSOApp[];
 	ai_enabled?: boolean;
 	ai_auto_analyze?: boolean;
 	ai_model?: string;
@@ -213,7 +211,6 @@ export async function fetchAuthState(): Promise<AuthState> {
 			turnstile_enabled?: boolean;
 			turnstile_site_key?: string;
 			sso_enabled?: boolean;
-			sso_apps?: SSOApp[];
 			user?: AuthUser | null;
 		}>('/api/me'),
 		apiFetch<{
@@ -233,7 +230,6 @@ export async function fetchAuthState(): Promise<AuthState> {
 		turnstile_enabled: Boolean(me.turnstile_enabled),
 		turnstile_site_key: me.turnstile_site_key ?? '',
 		sso_enabled: Boolean(me.sso_enabled),
-		sso_apps: Array.isArray(me.sso_apps) ? me.sso_apps : [],
 		ai_enabled: Boolean(caps.ai_enabled),
 		ai_auto_analyze: Boolean(caps.ai_auto_analyze),
 		ai_model: caps.ai_model,
