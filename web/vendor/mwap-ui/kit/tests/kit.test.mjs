@@ -183,3 +183,16 @@ test('PwaInstallBanner implements Android, iOS Safari, standalone guard, 14-day 
   assert.match(shellSrc, /<PwaInstallBanner/);
   assert.match(indexSrc, /PwaInstallBanner/);
 });
+
+test('SignInCard maps only allowlisted auth_error query codes and never reflects arbitrary query text', () => {
+  const signInSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'SignInCard.svelte'), 'utf8');
+  const apiSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'api.ts'), 'utf8');
+
+  assert.match(signInSrc, /window\.location\.search/);
+  assert.match(signInSrc, /get\('auth_error'\)/);
+  assert.match(signInSrc, /Object\.prototype\.hasOwnProperty\.call\(AUTH_ERROR_MESSAGES/);
+  for (const code of ['state_expired', 'nonce_failed', 'cancelled', 'denied', 'verify_failed']) {
+    assert.match(signInSrc, new RegExp(`\\b${code}:\\s*'`));
+  }
+  assert.match(apiSrc, /u\.searchParams\.has\('auth_error'\)/);
+});
