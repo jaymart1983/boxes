@@ -694,4 +694,19 @@ func TestProfileAvatarAndDefaultRole(t *testing.T) {
 	if recDelAv.Code != http.StatusOK {
 		t.Fatalf("DELETE /api/me/avatar failed: %d %s", recDelAv.Code, recDelAv.Body.String())
 	}
+
+	// 4. Mobile PWA OAuth callback recovery: expired/replayed callback redirects cleanly instead of trapping user.
+	recUnauthCB := httptest.NewRecorder()
+	handler.ServeHTTP(recUnauthCB, httptest.NewRequest(http.MethodGet, "https://boxes.example.com/auth/google/callback?state=expired&code=abc", nil))
+	if recUnauthCB.Code != http.StatusSeeOther || !strings.HasPrefix(recUnauthCB.Header().Get("Location"), "/?auth_error=") {
+		t.Fatalf("expected 303 /?auth_error=... on unauthenticated expired callback, got %d loc=%q", recUnauthCB.Code, recUnauthCB.Header().Get("Location"))
+	}
+
+	reqAuthCB := httptest.NewRequest(http.MethodGet, "https://boxes.example.com/auth/google/callback?state=replayed&code=abc", nil)
+	reqAuthCB.AddCookie(firstCookie)
+	recAuthCB := httptest.NewRecorder()
+	handler.ServeHTTP(recAuthCB, reqAuthCB)
+	if recAuthCB.Code != http.StatusSeeOther || recAuthCB.Header().Get("Location") != "/" {
+		t.Fatalf("expected 303 / on authenticated duplicate callback, got %d loc=%q", recAuthCB.Code, recAuthCB.Header().Get("Location"))
+	}
 }
