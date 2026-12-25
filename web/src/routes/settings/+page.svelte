@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { apiFetch, fetchAuthState, type AuthState } from '$lib/api';
+	import { ProfileSettingsPanel } from '@mwap/ui';
+	import { apiFetch, fetchAuthState, type AuthState, type AuthUser } from '$lib/api';
 	import ThemePicker from '$lib/components/ThemePicker.svelte';
 
 	interface PatRow {
@@ -106,6 +107,15 @@
 		await load();
 	}
 
+	function handleProfileUpdated(updated: AuthUser) {
+		if (auth) {
+			auth = { ...auth, user: updated };
+		}
+		if (typeof window !== 'undefined') {
+			window.dispatchEvent(new CustomEvent<AuthUser>('boxes:auth-updated', { detail: updated }));
+		}
+	}
+
 	async function logout(all: boolean) {
 		await apiFetch(all ? '/auth/logout-all' : '/auth/logout', { method: 'POST' });
 		window.location.assign('/');
@@ -140,13 +150,28 @@
 	<a class="btn btn-sm" href="/dispositions">Donated / Sold</a>
 	<a class="btn btn-sm" href="/inbox">Quick Inbox</a>
 	<a class="btn btn-sm" href="/labels">Print Labels</a>
-	<div class="spacer"></div>
-	{#if auth?.user}
-		<span class="muted" style="font-size:.88rem;">{auth.user.email} ({auth.user.role})</span>
-		<button class="btn btn-sm" type="button" onclick={() => logout(false)}>Sign out</button>
-		<button class="btn btn-sm btn-danger" type="button" onclick={() => logout(true)}>Sign out all</button>
-	{/if}
 </div>
+
+<div style="margin-bottom:1rem;">
+	<ProfileSettingsPanel
+		user={auth?.user ?? null}
+		enabledFields={auth?.profile_fields}
+		onUpdated={handleProfileUpdated}
+		onLogout={() => logout(false)}
+		onLogoutAll={() => logout(true)}
+	/>
+</div>
+
+<section id="notifications" class="card" style="margin-bottom:1rem;">
+	<h2 style="margin:0 0 .4rem; font-size:1.05rem;">Notifications &amp; AI Activity</h2>
+	<p class="muted" style="margin:0 0 .75rem; font-size:.9rem; line-height:1.45;">
+		Track photo/video cataloging jobs and shared media uploads in real time.
+	</p>
+	<div class="row">
+		<a class="btn btn-sm" href="/progress">View AI Progress Queue</a>
+		<a class="btn btn-sm" href="/inbox">Open Quick Inbox</a>
+	</div>
+</section>
 
 <div style="margin-bottom:1rem;">
 	<ThemePicker />

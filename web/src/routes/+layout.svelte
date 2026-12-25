@@ -3,7 +3,7 @@
 	import { onDestroy, onMount } from 'svelte';
 	import { page } from '$app/stores';
 	import { AppShell, SignInCard, type NavItem } from '@mwap/ui';
-	import { apiFetch, fetchAuthState, type AuthState } from '$lib/api';
+	import { apiFetch, fetchAuthState, type AuthState, type AuthUser } from '$lib/api';
 	import { themeStore } from '$lib/theme.svelte';
 	import QuickSnapModal from '$lib/components/QuickSnapModal.svelte';
 
@@ -54,10 +54,18 @@
 		}
 	}
 
+	function handleAuthUpdated(event: Event) {
+		const updated = (event as CustomEvent<AuthUser>).detail;
+		if (auth && updated) {
+			auth = { ...auth, user: updated };
+		}
+	}
+
 	onMount(() => {
 		stopTheme = themeStore.init();
 		loadAuth();
 		badgeTimer = setInterval(refreshProgressBadge, 6000);
+		window.addEventListener('boxes:auth-updated', handleAuthUpdated);
 		if ('serviceWorker' in navigator) {
 			navigator.serviceWorker.register('/sw.js').catch(() => {});
 		}
@@ -65,6 +73,9 @@
 
 	onDestroy(() => {
 		stopTheme?.();
+		if (typeof window !== 'undefined') {
+			window.removeEventListener('boxes:auth-updated', handleAuthUpdated);
+		}
 		if (badgeTimer) {
 			clearInterval(badgeTimer);
 			badgeTimer = null;
@@ -111,6 +122,10 @@
 		{currentPath}
 		{navItems}
 		user={auth.user}
+		profileHref="/settings#profile"
+		accountHref="/settings#account"
+		notificationsHref="/settings#notifications"
+		showInstallPrompt={true}
 		onLogout={handleLogout}
 	>
 		{#snippet headerActions()}

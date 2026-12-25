@@ -51,7 +51,7 @@ openssl rand -base64 32   # BOXES_SESSION_SECRET (>= 32 bytes)
 3. Add Authorized Redirect URI:
    - `https://boxes.example.com/auth/google/callback`
 4. Store `HOMELAB_GOOGLE_CLIENT_ID` and `HOMELAB_GOOGLE_CLIENT_SECRET` in your host's shared OAuth env file (`HOMELAB_GOOGLE_OAUTH_ENV`, defaulting to `homelab-google-oauth.env` alongside the app's parent directory, or directly in `boxes.env` for standalone installs), and set `BOXES_AUTH_ALLOWED_EMAILS` and `BOXES_AUTH_ADMIN_EMAILS` in `boxes.env`.
-5. *(Optional)* To enable federated Ed25519 SSO handoff, Cloudflare Turnstile on human sign-in, or central MCP Gateway federation, configure `BOXES_AUTH_SSO_TRUSTED_ISSUERS`, `BOXES_AUTH_SSO_APPS`, `BOXES_TURNSTILE_SITE_KEY`, `BOXES_TURNSTILE_SECRET_KEY`, and `BOXES_MCP_GATEWAY_ISSUER` in `boxes.env`.
+5. *(Optional)* Configure `BOXES_AUTH_DEFAULT_ROLE` (default `member`; first user on a fresh deployment is bootstrapped as `admin`) and `BOXES_AUTH_PROFILE_FIELDS` (e.g. `about_me,phone,address`) for user profiles. To enable federated Ed25519 SSO handoff, Cloudflare Turnstile on human sign-in, or central MCP Gateway federation, configure `BOXES_AUTH_SSO_TRUSTED_ISSUERS`, `BOXES_AUTH_SSO_APPS`, `BOXES_TURNSTILE_SITE_KEY`, `BOXES_TURNSTILE_SECRET_KEY`, and `BOXES_MCP_GATEWAY_ISSUER` in `boxes.env`.
 
 ---
 
