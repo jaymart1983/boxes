@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/jpeg"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -518,5 +519,179 @@ func TestSSOHandoffTurnstileAndMCPGateway(t *testing.T) {
 	}
 	if !strings.Contains(recGW.Body.String(), "/mcp-icon.png") || !strings.Contains(recGW.Body.String(), "/logo.svg") {
 		t.Fatalf("expected /mcp-icon.png and /logo.svg in serverInfo.icons, got %s", recGW.Body.String())
+	}
+}
+
+func TestProfileAvatarAndDefaultRole(t *testing.T) {
+	ssoSigner, err := auth.NewSSOSigner("https://hub.example.com", []byte(strings.Repeat("h", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ssoJWKSMux := http.NewServeMux()
+	ssoJWKSMux.HandleFunc("GET /.well-known/jwks.json", ssoSigner.HandleJWKS)
+	ssoJWKSSrv := httptest.NewServer(ssoJWKSMux)
+	defer ssoJWKSSrv.Close()
+
+	cfg, err := config.Load(func(k string) (string, bool) {
+		m := map[string]string{
+			"APP_SLUG":                 "boxes",
+			"APP_NAME":                 "Boxes",
+			"APP_PUBLIC_ORIGIN":        "https://boxes.example.com",
+			"APP_SESSION_KEY":          strings.Repeat("p", 32),
+			"GOOGLE_CLIENT_ID":         "google-cid",
+			"GOOGLE_CLIENT_SECRET":     "google-secret",
+			"AUTH_ALLOWED_EMAILS":      "first@example.com,second@example.com",
+			"AUTH_DEFAULT_ROLE":        "member",
+			"AUTH_PROFILE_FIELDS":      "about_me,phone,address",
+			"AUTH_SSO_TRUSTED_ISSUERS": "https://hub.example.com",
+		}
+		v, ok := m[k]
+		return v, ok
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	authStore := auth.NewMemoryStore()
+	authSvc := auth.NewService(cfg, authStore, nil)
+	authSvc.SSOVerifier().SetIssuerJWKSURL("https://hub.example.com", ssoJWKSSrv.URL+"/.well-known/jwks.json")
+
+	mux := http.NewServeMux()
+	authSvc.RegisterRoutes(mux)
+	handler := server.NewHandler(server.Options{
+		Config: cfg,
+		Mux:    mux,
+	})
+
+	loginViaSSO := func(sub, email, name string) *http.Cookie {
+		tok, err := ssoSigner.MintHandoffToken("https://boxes.example.com", sub, email, name, 45*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "https://boxes.example.com/auth/sso/handoff?token="+url.QueryEscape(tok), nil))
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("handoff for %s failed: %d %s", email, rec.Code, rec.Body.String())
+		}
+		for _, c := range rec.Result().Cookies() {
+			if c.Name == "__Host-boxes_session" {
+				return c
+			}
+		}
+		t.Fatalf("missing session cookie for %s", email)
+		return nil
+	}
+
+	// 1. First user bootstraps as admin; second brand-new user receives AUTH_DEFAULT_ROLE=member.
+	firstCookie := loginViaSSO("sub-first", "first@example.com", "First User")
+	secondCookie := loginViaSSO("sub-second", "second@example.com", "Second User")
+
+	fetchMe := func(c *http.Cookie) map[string]any {
+		req := httptest.NewRequest(http.MethodGet, "https://boxes.example.com/api/me", nil)
+		req.AddCookie(c)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("/api/me failed: %d", rec.Code)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	firstMe := fetchMe(firstCookie)
+	if firstMe["user"].(map[string]any)["role"] != "admin" {
+		t.Fatalf("expected first user role=admin, got %+v", firstMe["user"])
+	}
+	secondMe := fetchMe(secondCookie)
+	if secondMe["user"].(map[string]any)["role"] != "member" {
+		t.Fatalf("expected second user role=member, got %+v", secondMe["user"])
+	}
+	pf := firstMe["profile_fields"].(map[string]any)
+	if pf["about_me"] != true || pf["phone"] != true || pf["address"] != true || pf["timezone"] != false {
+		t.Fatalf("unexpected profile_fields: %+v", pf)
+	}
+
+	// 2. PATCH /api/me/profile rejects disabled timezone (400) and updates enabled fields (200).
+	reqBadPatch := httptest.NewRequest(http.MethodPatch, "https://boxes.example.com/api/me/profile", strings.NewReader(`{"timezone":"UTC"}`))
+	reqBadPatch.Host = "boxes.example.com"
+	reqBadPatch.Header.Set("Origin", "https://boxes.example.com")
+	reqBadPatch.Header.Set("Content-Type", "application/json")
+	reqBadPatch.AddCookie(firstCookie)
+	recBadPatch := httptest.NewRecorder()
+	handler.ServeHTTP(recBadPatch, reqBadPatch)
+	if recBadPatch.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for disabled timezone field, got %d %s", recBadPatch.Code, recBadPatch.Body.String())
+	}
+
+	reqPatch := httptest.NewRequest(http.MethodPatch, "https://boxes.example.com/api/me/profile", strings.NewReader(`{"display_name":"Alex M","about_me":"Packing expert","phone":"555-0100","address":"123 Main St"}`))
+	reqPatch.Host = "boxes.example.com"
+	reqPatch.Header.Set("Origin", "https://boxes.example.com")
+	reqPatch.Header.Set("Content-Type", "application/json")
+	reqPatch.AddCookie(firstCookie)
+	recPatch := httptest.NewRecorder()
+	handler.ServeHTTP(recPatch, reqPatch)
+	if recPatch.Code != http.StatusOK {
+		t.Fatalf("PATCH /api/me/profile failed: %d %s", recPatch.Code, recPatch.Body.String())
+	}
+	var profResp struct {
+		DisplayName string            `json:"display_name"`
+		Profile     map[string]string `json:"profile"`
+	}
+	if err := json.Unmarshal(recPatch.Body.Bytes(), &profResp); err != nil {
+		t.Fatal(err)
+	}
+	if profResp.DisplayName != "Alex M" || profResp.Profile["about_me"] != "Packing expert" || profResp.Profile["phone"] != "555-0100" || profResp.Profile["address"] != "123 Main St" {
+		t.Fatalf("unexpected profile patch response: %+v", profResp)
+	}
+
+	// 3. POST /api/me/avatar -> GET /api/users/{id}/avatar -> DELETE /api/me/avatar.
+	var mpBuf bytes.Buffer
+	mw := multipart.NewWriter(&mpBuf)
+	fw, err := mw.CreateFormFile("file", "avatar.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(makeTestJPEG(t, 128, 128, color.RGBA{R: 15, G: 118, B: 110, A: 255})); err != nil {
+		t.Fatal(err)
+	}
+	_ = mw.Close()
+
+	reqAvatar := httptest.NewRequest(http.MethodPost, "https://boxes.example.com/api/me/avatar", &mpBuf)
+	reqAvatar.Host = "boxes.example.com"
+	reqAvatar.Header.Set("Origin", "https://boxes.example.com")
+	reqAvatar.Header.Set("Content-Type", mw.FormDataContentType())
+	reqAvatar.AddCookie(firstCookie)
+	recAvatar := httptest.NewRecorder()
+	handler.ServeHTTP(recAvatar, reqAvatar)
+	if recAvatar.Code != http.StatusOK {
+		t.Fatalf("POST /api/me/avatar failed: %d %s", recAvatar.Code, recAvatar.Body.String())
+	}
+	var avResp struct {
+		AvatarURL string `json:"avatar_url"`
+	}
+	_ = json.Unmarshal(recAvatar.Body.Bytes(), &avResp)
+	if !strings.HasPrefix(avResp.AvatarURL, "/api/users/") {
+		t.Fatalf("expected /api/users/... avatar_url, got %q", avResp.AvatarURL)
+	}
+
+	reqGetAv := httptest.NewRequest(http.MethodGet, "https://boxes.example.com"+avResp.AvatarURL, nil)
+	reqGetAv.AddCookie(firstCookie)
+	recGetAv := httptest.NewRecorder()
+	handler.ServeHTTP(recGetAv, reqGetAv)
+	if recGetAv.Code != http.StatusOK || !strings.HasPrefix(recGetAv.Header().Get("Content-Type"), "image/jpeg") {
+		t.Fatalf("GET %s expected 200 image/jpeg, got %d %q", avResp.AvatarURL, recGetAv.Code, recGetAv.Header().Get("Content-Type"))
+	}
+
+	reqDelAv := httptest.NewRequest(http.MethodDelete, "https://boxes.example.com/api/me/avatar", nil)
+	reqDelAv.Host = "boxes.example.com"
+	reqDelAv.Header.Set("Origin", "https://boxes.example.com")
+	reqDelAv.AddCookie(firstCookie)
+	recDelAv := httptest.NewRecorder()
+	handler.ServeHTTP(recDelAv, reqDelAv)
+	if recDelAv.Code != http.StatusOK {
+		t.Fatalf("DELETE /api/me/avatar failed: %d %s", recDelAv.Code, recDelAv.Body.String())
 	}
 }
