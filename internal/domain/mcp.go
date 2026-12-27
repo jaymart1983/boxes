@@ -645,11 +645,11 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	// 16. create_upload_ticket
 	srv.RegisterTool(mcp.ToolDefinition{
 		Name:          "create_upload_ticket",
-		Description:   "Mint a 15-minute single-use upload_url so an AI client or script can HTTP PUT raw photo/video bytes directly into Boxes.",
+		Description:   "Mint a 15-minute single-use upload_url so an AI client or script can HTTP PUT raw photo/video/audio bytes directly into Boxes.",
 		RequiredScope: mcp.ScopeWrite,
 		InputSchema: objSchema(map[string]any{
 			"target_scope":      map[string]any{"type": "string", "enum": []string{"box", "location", "disposition", "inbox"}},
-			"media_kind":        map[string]any{"type": "string", "enum": []string{"photo", "video"}},
+			"media_kind":        map[string]any{"type": "string", "enum": []string{"photo", "video", "audio"}},
 			"box_ref":           map[string]any{"type": "string"},
 			"location_id":       map[string]any{"type": "integer"},
 			"location_name":     map[string]any{"type": "string"},
@@ -705,10 +705,10 @@ func (s *Service) RegisterMCP(srv *mcp.Server) {
 	// 17. attach_media_record
 	srv.RegisterTool(mcp.ToolDefinition{
 		Name:          "attach_media_record",
-		Description:   "Attach an external photo/video reference (e.g. Google Photos) with transcript and visual_notes.",
+		Description:   "Attach an external photo/video/audio reference (e.g. Google Photos) with transcript and visual_notes.",
 		RequiredScope: mcp.ScopeWrite,
 		InputSchema: objSchema(map[string]any{
-			"media_kind":      map[string]any{"type": "string", "enum": []string{"photo", "video"}},
+			"media_kind":      map[string]any{"type": "string", "enum": []string{"photo", "video", "audio"}},
 			"scope":           map[string]any{"type": "string", "enum": []string{"box", "location", "disposition", "inbox"}},
 			"external_source": map[string]any{"type": "string"},
 			"external_id":     map[string]any{"type": "string"},

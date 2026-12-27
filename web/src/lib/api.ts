@@ -62,13 +62,36 @@ export interface Keyframe {
 	thumb_url: string;
 }
 
+export interface PendingImportItem {
+	name: string;
+	quantity: number;
+	color_details: string;
+	category: string;
+	notes: string;
+	source?: string;
+}
+
+export interface PendingBoxImport {
+	suggested_box_number?: number | null;
+	suggested_short_code?: string;
+	suggested_title: string;
+	category_room: string;
+	location_name: string;
+	position_hint: string;
+	is_fragile: boolean;
+	is_priority: boolean;
+	notes: string;
+	items: PendingImportItem[];
+}
+
 export interface MediaAsset {
 	id: number;
-	media_kind: 'photo' | 'video';
+	media_kind: 'photo' | 'video' | 'audio';
 	scope: 'box' | 'location' | 'disposition' | 'inbox';
 	box_id: number | null;
 	box_number?: number | null;
 	box_short_code?: string | null;
+	box_title?: string;
 	location_id: number | null;
 	disposition_id: number | null;
 	storage_mode: 'local' | 'external_ref';
@@ -83,10 +106,11 @@ export interface MediaAsset {
 	caption: string;
 	transcript: string;
 	visual_notes: string;
-	ai_status?: 'none' | 'queued' | 'processing' | 'done' | 'error';
+	ai_status?: 'none' | 'queued' | 'processing' | 'done' | 'error' | 'needs_box_assignment';
 	ai_summary?: string;
 	ai_error?: string;
 	ai_analyzed_at?: string | null;
+	ai_pending_import?: PendingBoxImport | null;
 	captured_at: string | null;
 	created_at: string | null;
 	file_url: string | null;

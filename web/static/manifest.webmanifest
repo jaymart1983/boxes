@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Boxes",
   "short_name": "Boxes",
-  "description": "Track moving boxes, storage locations, QR labels, photos, and videos.",
+  "description": "Track moving boxes, storage locations, QR labels, photos, videos, and audio notes.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -24,7 +24,7 @@
       "files": [
         {
           "name": "media",
-          "accept": ["image/*", "video/*"]
+          "accept": ["image/*", "video/*", "audio/*"]
         }
       ]
     }

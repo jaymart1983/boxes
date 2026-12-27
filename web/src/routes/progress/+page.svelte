@@ -1,8 +1,16 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
-	import { apiFetch, formatBoxNumber, type MediaAsset } from '$lib/api';
+	import {
+		apiFetch,
+		formatBoxNumber,
+		type BoxSummary,
+		type MediaAsset,
+		type StorageLocation
+	} from '$lib/api';
 	import { formatBytes } from '$lib/upload';
 	import QuickSnapModal from '$lib/components/QuickSnapModal.svelte';
+	import Dialog from '$lib/components/Dialog.svelte';
+	import AssignBoxCard from '$lib/components/AssignBoxCard.svelte';
 
 	interface ProgressItem extends MediaAsset {
 		box_title?: string;
@@ -15,6 +23,7 @@
 			active: number;
 			queued: number;
 			processing: number;
+			needs_box_assignment: number;
 			done: number;
 			error: number;
 			pending: number;
@@ -23,9 +32,13 @@
 		items: ProgressItem[];
 	}
 
-	type FilterTab = 'all' | 'active' | 'done' | 'error' | 'pending';
+	type FilterTab = 'all' | 'active' | 'needs_box_assignment' | 'done' | 'error' | 'pending';
 
 	let data = $state<ProgressResponse | null>(null);
+	let boxes = $state<BoxSummary[]>([]);
+	let locations = $state<StorageLocation[]>([]);
+	let assignDialogMedia = $state<MediaAsset | null>(null);
+	let assignDialogOpen = $state(false);
 	let filter = $state<FilterTab>('all');
 	let busyId = $state<Record<number, boolean>>({});
 	let retryingAll = $state(false);
@@ -121,11 +134,29 @@
 		}
 	}
 
+	async function openAssignDialog(m: MediaAsset) {
+		assignDialogMedia = m;
+		assignDialogOpen = true;
+		try {
+			const [bRes, lRes] = await Promise.all([
+				apiFetch<{ boxes: BoxSummary[] }>('/api/boxes?limit=300'),
+				apiFetch<{ locations: StorageLocation[] }>('/api/locations')
+			]);
+			boxes = bRes.boxes;
+			locations = lRes.locations;
+		} catch {
+			// ignore
+		}
+	}
+
 	let filteredItems = $derived.by(() => {
 		const list = data?.items ?? [];
 		if (filter === 'all') return list;
 		if (filter === 'active') {
 			return list.filter((m) => m.ai_status === 'queued' || m.ai_status === 'processing');
+		}
+		if (filter === 'needs_box_assignment') {
+			return list.filter((m) => m.ai_status === 'needs_box_assignment');
 		}
 		if (filter === 'done') return list.filter((m) => m.ai_status === 'done');
 		if (filter === 'error') return list.filter((m) => m.ai_status === 'error');
@@ -158,11 +189,11 @@
 		</button>
 	{/if}
 	<button class="btn btn-amber btn-sm" type="button" onclick={() => (snapOpen = true)}>
-		+ Snap / Video
+		+ Capture / Audio
 	</button>
 </div>
 <p class="muted" style="margin:0 0 1rem; font-size:.9rem;">
-	Live status of uploaded videos and photos being watched, transcribed, and cataloged into boxes.
+	Live status of uploaded photos, videos, and audio clips being analyzed, transcribed, and cataloged into boxes.
 </p>
 
 {#if errorMsg}<div class="error-banner" style="margin-bottom:.8rem;">{errorMsg}</div>{/if}
@@ -181,16 +212,16 @@
 			<div class="muted stat-lbl">Evaluating Now</div>
 		</div>
 		<div class="card stat-card">
-			<div class="stat-val" style="color:var(--teal);">{data.counts.done}</div>
+			<div class="stat-val" style="color:var(--warn);">{data.counts.needs_box_assignment ?? 0}</div>
+			<div class="muted stat-lbl">Needs Box</div>
+		</div>
+		<div class="card stat-card">
+			<div class="stat-val" style="color:var(--accent);">{data.counts.done}</div>
 			<div class="muted stat-lbl">Cataloged</div>
 		</div>
 		<div class="card stat-card">
-			<div class="stat-val" style="color:#b91c1c;">{data.counts.error}</div>
+			<div class="stat-val" style="color:var(--danger);">{data.counts.error}</div>
 			<div class="muted stat-lbl">Errors</div>
-		</div>
-		<div class="card stat-card">
-			<div class="stat-val">{data.counts.total}</div>
-			<div class="muted stat-lbl">Total Media</div>
 		</div>
 	</div>
 
@@ -200,6 +231,14 @@
 		</button>
 		<button class="btn btn-sm" class:btn-primary={filter === 'active'} type="button" onclick={() => (filter = 'active')}>
 			Evaluating ({data.counts.active})
+		</button>
+		<button
+			class="btn btn-sm"
+			class:btn-primary={filter === 'needs_box_assignment'}
+			type="button"
+			onclick={() => (filter = 'needs_box_assignment')}
+		>
+			Needs Box ({data.counts.needs_box_assignment ?? 0})
 		</button>
 		<button class="btn btn-sm" class:btn-primary={filter === 'done'} type="button" onclick={() => (filter = 'done')}>
 			Cataloged ({data.counts.done})
@@ -237,10 +276,12 @@
 									<span class="badge badge-amber">AI Evaluating...</span>
 								{:else if m.ai_status === 'queued'}
 									<span class="badge badge-amber">Queued</span>
+								{:else if m.ai_status === 'needs_box_assignment'}
+									<span class="badge badge-amber">Needs Box</span>
 								{:else if m.ai_status === 'done'}
 									<span class="badge badge-teal">Cataloged</span>
 								{:else if m.ai_status === 'error'}
-									<span class="badge badge-red">Failed</span>
+									<span class="badge badge-danger">Failed</span>
 								{:else}
 									<span class="badge">Not Evaluated</span>
 								{/if}
@@ -266,10 +307,18 @@
 										<div class="indeterminate-bar"></div>
 									</div>
 								</div>
+							{:else if m.ai_status === 'needs_box_assignment'}
+								<p class="stage-label" style="margin:.4rem 0 0;">
+									{m.ai_summary || 'Extracted items ready — choose an existing box or create a new box.'}
+								</p>
 							{:else if m.ai_status === 'done'}
 								<p class="stage-done">{m.ai_summary || 'Evaluation complete.'}</p>
 							{:else if m.ai_status === 'error'}
 								<p class="stage-err">{m.ai_error || 'AI evaluation failed.'}</p>
+							{/if}
+
+							{#if m.media_kind === 'audio' && m.file_url}
+								<audio controls src={m.file_url} style="width:100%; margin-top:.45rem;"></audio>
 							{/if}
 
 							{#if m.caption}
@@ -289,7 +338,11 @@
 							{/if}
 
 							<div class="row" style="margin-top:.6rem; gap:.45rem;">
-								{#if m.box_number || m.box_short_code}
+								{#if m.ai_status === 'needs_box_assignment'}
+									<button class="btn btn-amber btn-sm" type="button" onclick={() => openAssignDialog(m)}>
+										Assign Box →
+									</button>
+								{:else if m.box_number || m.box_short_code}
 									<a class="btn btn-primary btn-sm" href="/b/{m.box_number ?? m.box_short_code}">
 										Open {formatBoxNumber(m.box_number ?? null, m.box_short_code ?? '')}
 										{#if m.box_title}· {m.box_title}{/if} →
@@ -332,6 +385,30 @@
 {/if}
 
 <QuickSnapModal bind:open={snapOpen} onUploaded={() => load(true)} />
+
+<Dialog bind:open={assignDialogOpen} title="Assign Box for AI Import">
+	{#if assignDialogMedia}
+		<AssignBoxCard
+			media={assignDialogMedia}
+			{boxes}
+			{locations}
+			onAssigned={(res) => {
+				assignDialogOpen = false;
+				assignDialogMedia = null;
+				statusMsg = `Assigned to Box ${formatBoxNumber(
+					res.box.box_number,
+					res.box.short_code
+				)}.`;
+				load(true);
+			}}
+			onDismissed={() => {
+				assignDialogOpen = false;
+				assignDialogMedia = null;
+				load(true);
+			}}
+		/>
+	{/if}
+</Dialog>
 
 <style>
 	.stat-grid {

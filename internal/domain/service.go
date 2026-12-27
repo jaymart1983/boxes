@@ -787,17 +787,27 @@ func (s *Service) scanMediaRow(rows pgx.Rows) (MediaAsset, error) {
 	var m MediaAsset
 	var relPath, medPath, thumbPath *string
 	var aiAnalyzed, capturedAt, createdAt *time.Time
+	var pendingRaw []byte
 	err := rows.Scan(
 		&m.ID, &m.MediaKind, &m.Scope, &m.BoxID, &m.LocationID, &m.DispositionID,
 		&m.StorageMode, &relPath, &medPath, &thumbPath,
 		&m.MIMEType, &m.ByteSize, &m.DurationSec, &m.Width, &m.Height,
 		&m.ExternalSource, &m.ExternalID, &m.ExternalURL,
 		&m.Caption, &m.Transcript, &m.VisualNotes,
-		&m.AIStatus, &m.AISummary, &m.AIError, &aiAnalyzed,
+		&m.AIStatus, &m.AISummary, &m.AIError, &aiAnalyzed, &pendingRaw,
 		&capturedAt, &createdAt,
 	)
 	if err != nil {
 		return m, err
+	}
+	if len(pendingRaw) > 0 {
+		var p PendingBoxImport
+		if json.Unmarshal(pendingRaw, &p) == nil {
+			if p.Items == nil {
+				p.Items = []NewBoxItemInput{}
+			}
+			m.AIPendingImport = &p
+		}
 	}
 	m.AIAnalyzedAt = formatTimePtr(aiAnalyzed)
 	m.CapturedAt = formatTimePtr(capturedAt)
@@ -823,7 +833,7 @@ const mediaSelectCols = `
 	mime_type, byte_size, duration_sec, width, height,
 	external_source, external_id, external_url,
 	caption, transcript, visual_notes,
-	ai_status, ai_summary, ai_error, ai_analyzed_at,
+	ai_status, ai_summary, ai_error, ai_analyzed_at, ai_pending_payload,
 	captured_at, created_at
 `
 
@@ -856,10 +866,11 @@ func (s *Service) attachBoxRef(ctx context.Context, m *MediaAsset) {
 		return
 	}
 	var num *int
-	var code string
-	if s.Pool.QueryRow(ctx, `SELECT box_number, short_code FROM box WHERE id = $1`, *m.BoxID).Scan(&num, &code) == nil {
+	var code, title string
+	if s.Pool.QueryRow(ctx, `SELECT box_number, short_code, title FROM box WHERE id = $1`, *m.BoxID).Scan(&num, &code, &title) == nil {
 		m.BoxNumber = num
 		m.BoxShortCode = &code
+		m.BoxTitle = title
 	}
 }
 
@@ -1052,7 +1063,7 @@ func (s *Service) StoreLocalMediaBytes(ctx context.Context, raw []byte, in Store
 	if !ValidScopes[in.Scope] {
 		return nil, fmt.Errorf("%w: invalid scope", ErrBadInput)
 	}
-	if in.MediaKind != "photo" && in.MediaKind != "video" {
+	if !ValidMediaKinds[in.MediaKind] {
 		return nil, fmt.Errorf("%w: invalid media_kind", ErrBadInput)
 	}
 	if in.MediaKind == "photo" {
@@ -1089,7 +1100,15 @@ func (s *Service) StoreLocalMediaBytes(ctx context.Context, raw []byte, in Store
 		return s.GetMediaByID(ctx, id)
 	}
 
-	tmp, err := os.CreateTemp("", "boxes-vid-*."+strings.TrimPrefix(filepath.Ext(in.Filename), "."))
+	tmpExt := strings.TrimPrefix(strings.ToLower(filepath.Ext(in.Filename)), ".")
+	if tmpExt == "" || len(tmpExt) > 8 || !isAlnum(tmpExt) {
+		if in.MediaKind == "audio" {
+			_, tmpExt = NormalizeAudioMIME(in.MIMEType, in.Filename)
+		} else {
+			tmpExt = "mp4"
+		}
+	}
+	tmp, err := os.CreateTemp("", "boxes-media-*."+tmpExt)
 	if err != nil {
 		return nil, err
 	}
@@ -1107,12 +1126,44 @@ func (s *Service) StoreLocalMediaFromPath(ctx context.Context, srcPath string, i
 	if !ValidScopes[in.Scope] {
 		return nil, fmt.Errorf("%w: invalid scope", ErrBadInput)
 	}
+	if !ValidMediaKinds[in.MediaKind] {
+		return nil, fmt.Errorf("%w: invalid media_kind", ErrBadInput)
+	}
 	if in.MediaKind == "photo" {
 		raw, err := os.ReadFile(srcPath)
 		if err != nil {
 			return nil, err
 		}
 		return s.StoreLocalMediaBytes(ctx, raw, in)
+	}
+	if in.MediaKind == "audio" {
+		aproc, err := ProcessAudioFile(ctx, s.Storage, srcPath, in.MIMEType, in.Filename)
+		if err != nil {
+			return nil, err
+		}
+		var id int64
+		err = s.Pool.QueryRow(ctx, `
+			INSERT INTO media_asset (
+				media_kind, scope, box_id, location_id, disposition_id,
+				storage_mode, rel_path,
+				mime_type, byte_size, duration_sec,
+				external_source, external_id, external_url,
+				caption, transcript, visual_notes, auth_user_id
+			)
+			VALUES ('audio', $1, $2, $3, $4, 'local', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15::uuid)
+			RETURNING id
+		`,
+			in.Scope, in.BoxID, in.LocationID, in.DispositionID,
+			aproc.RelPath,
+			aproc.MIMEType, aproc.ByteSize, aproc.DurationSec,
+			in.ExternalSource, in.ExternalID, in.ExternalURL,
+			strings.TrimSpace(in.Caption), strings.TrimSpace(in.Transcript), strings.TrimSpace(in.VisualNotes),
+			nullableUUID(in.AuthUserID),
+		).Scan(&id)
+		if err != nil {
+			return nil, err
+		}
+		return s.GetMediaByID(ctx, id)
 	}
 	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(in.Filename)), ".")
 	if ext == "" {
@@ -1155,7 +1206,7 @@ func (s *Service) StoreLocalMediaFromPath(ctx context.Context, srcPath string, i
 }
 
 func (s *Service) AttachExternalMedia(ctx context.Context, in StoreMediaInput) (*MediaAsset, error) {
-	if !ValidScopes[in.Scope] || (in.MediaKind != "photo" && in.MediaKind != "video") {
+	if !ValidScopes[in.Scope] || !ValidMediaKinds[in.MediaKind] {
 		return nil, fmt.Errorf("%w: invalid media scope or kind", ErrBadInput)
 	}
 	src := ""
@@ -1196,6 +1247,249 @@ func (s *Service) AttachExternalMedia(ctx context.Context, in StoreMediaInput) (
 		return nil, err
 	}
 	return s.GetMediaByID(ctx, id)
+}
+
+func (s *Service) ListPendingBoxImports(ctx context.Context, limit int) ([]MediaAsset, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	rows, err := s.Pool.Query(ctx, `
+		SELECT `+mediaSelectCols+`
+		FROM media_asset
+		WHERE ai_status = 'needs_box_assignment'
+		ORDER BY created_at DESC, id DESC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]MediaAsset, 0)
+	for rows.Next() {
+		m, err := s.scanMediaRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	rows.Close()
+	for i := range out {
+		s.attachKeyframes(ctx, &out[i])
+		s.attachBoxRef(ctx, &out[i])
+	}
+	return out, rows.Err()
+}
+
+type AssignMediaBoxInput struct {
+	Mode         string            `json:"mode"` // "existing" or "new"
+	BoxID        *int64            `json:"box_id"`
+	BoxRef       string            `json:"box_ref"`
+	BoxNumber    *int              `json:"box_number"`
+	Title        string            `json:"title"`
+	CategoryRoom string            `json:"category_room"`
+	Status       string            `json:"status"`
+	LocationID   *int64            `json:"location_id"`
+	LocationName string            `json:"location_name"`
+	PositionHint string            `json:"position_hint"`
+	Notes        string            `json:"notes"`
+	IsFragile    bool              `json:"is_fragile"`
+	IsPriority   bool              `json:"is_priority"`
+	Items        []NewBoxItemInput `json:"items"`
+	ItemsSet     bool              `json:"-"`
+	AuthUserID   string            `json:"-"`
+}
+
+// AssignMediaToBox resolves a pending (or inbox) media import by committing its media and extracted items
+// to either an existing box or a newly created box.
+func (s *Service) AssignMediaToBox(ctx context.Context, mediaID int64, in AssignMediaBoxInput) (*MediaAsset, *BoxDetail, []BoxItem, error) {
+	media, err := s.GetMediaByID(ctx, mediaID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	mode := strings.ToLower(strings.TrimSpace(in.Mode))
+	if mode != "existing" && mode != "new" {
+		return nil, nil, nil, fmt.Errorf("%w: mode must be 'existing' or 'new'", ErrBadInput)
+	}
+
+	itemsToAdd := in.Items
+	if !in.ItemsSet && media.AIPendingImport != nil {
+		itemsToAdd = media.AIPendingImport.Items
+	}
+
+	var targetBoxID int64
+	var boxLabel string
+	var actionWord string
+
+	if mode == "existing" {
+		if in.BoxID != nil {
+			var bNum *int
+			var bCode string
+			err := s.Pool.QueryRow(ctx, `SELECT id, box_number, short_code FROM box WHERE id = $1`, *in.BoxID).
+				Scan(&targetBoxID, &bNum, &bCode)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, nil, nil, ErrNotFound
+			}
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if bNum != nil {
+				boxLabel = fmt.Sprintf("#%d", *bNum)
+			} else {
+				boxLabel = bCode
+			}
+		} else if strings.TrimSpace(in.BoxRef) != "" {
+			id, err := s.ResolveBoxID(ctx, in.BoxRef)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			targetBoxID = id
+			var bNum *int
+			var bCode string
+			if s.Pool.QueryRow(ctx, `SELECT box_number, short_code FROM box WHERE id = $1`, targetBoxID).Scan(&bNum, &bCode) == nil {
+				if bNum != nil {
+					boxLabel = fmt.Sprintf("#%d", *bNum)
+				} else {
+					boxLabel = bCode
+				}
+			}
+		} else {
+			return nil, nil, nil, fmt.Errorf("%w: box_id or box_ref is required for existing mode", ErrBadInput)
+		}
+		actionWord = "Assigned to"
+	} else {
+		// Create a brand-new box (never overwrite an existing box number).
+		if in.BoxNumber != nil {
+			var exists int
+			if s.Pool.QueryRow(ctx, `SELECT 1 FROM box WHERE box_number = $1`, *in.BoxNumber).Scan(&exists) == nil {
+				return nil, nil, nil, fmt.Errorf("%w: Box #%d already exists", ErrConflict, *in.BoxNumber)
+			}
+		}
+		status := strings.TrimSpace(in.Status)
+		if status == "" {
+			status = "packing"
+		}
+		if !ValidBoxStatuses[status] {
+			return nil, nil, nil, fmt.Errorf("%w: invalid box status %q", ErrBadInput, status)
+		}
+		title := strings.TrimSpace(in.Title)
+		room := strings.TrimSpace(in.CategoryRoom)
+		locName := strings.TrimSpace(in.LocationName)
+		posHint := strings.TrimSpace(in.PositionHint)
+		notes := strings.TrimSpace(in.Notes)
+		isFragile := in.IsFragile
+		isPriority := in.IsPriority
+		if media.AIPendingImport != nil {
+			if title == "" {
+				title = media.AIPendingImport.SuggestedTitle
+			}
+			if room == "" {
+				room = media.AIPendingImport.CategoryRoom
+			}
+			if in.LocationID == nil && locName == "" {
+				locName = media.AIPendingImport.LocationName
+			}
+			if posHint == "" {
+				posHint = media.AIPendingImport.PositionHint
+			}
+		}
+
+		resolvedLocID := in.LocationID
+		if resolvedLocID == nil && locName != "" {
+			loc, err := s.ResolveOrCreateLocation(ctx, locName)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			resolvedLocID = &loc.ID
+		}
+		code, err := s.UniqueShortCode(ctx)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		num := in.BoxNumber
+		if num == nil {
+			nextNum, err := s.NextBoxNumber(ctx)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			num = &nextNum
+		}
+		err = s.Pool.QueryRow(ctx, `
+			INSERT INTO box (
+				box_number, short_code, title, category_room, status,
+				is_fragile, is_priority, location_id, position_hint, notes, auth_user_id
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::uuid)
+			RETURNING id
+		`, num, code, title, room, status, isFragile, isPriority, resolvedLocID, posHint, notes, nullableUUID(in.AuthUserID)).Scan(&targetBoxID)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if num != nil {
+			boxLabel = fmt.Sprintf("#%d", *num)
+		} else {
+			boxLabel = code
+		}
+		actionWord = "Created"
+	}
+
+	var added []BoxItem
+	if len(itemsToAdd) > 0 {
+		added, err = s.AddItemsToBox(ctx, targetBoxID, itemsToAdd, "ai")
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+
+	itemNote := "no items added"
+	if len(added) > 0 {
+		itemNote = fmt.Sprintf("%d item(s) added", len(added))
+	}
+	summary := truncateStr(fmt.Sprintf("%s Box %s (%s)", actionWord, boxLabel, itemNote), 400)
+	_, err = s.Pool.Exec(ctx, `
+		UPDATE media_asset
+		SET scope = 'box',
+		    box_id = $1,
+		    ai_status = 'done',
+		    ai_pending_payload = NULL,
+		    ai_summary = $2,
+		    ai_error = '',
+		    ai_analyzed_at = COALESCE(ai_analyzed_at, now())
+		WHERE id = $3
+	`, targetBoxID, summary, mediaID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	updatedMedia, err := s.GetMediaByID(ctx, mediaID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	detail, err := s.GetBoxDetail(ctx, targetBoxID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if added == nil {
+		added = []BoxItem{}
+	}
+	return updatedMedia, detail, added, nil
+}
+
+func (s *Service) DismissPendingBoxImport(ctx context.Context, mediaID int64) (*MediaAsset, error) {
+	tag, err := s.Pool.Exec(ctx, `
+		UPDATE media_asset
+		SET ai_status = 'done',
+		    ai_pending_payload = NULL,
+		    ai_summary = CASE WHEN ai_summary = '' THEN 'Kept in inbox (unassigned)' ELSE ai_summary END
+		WHERE id = $1
+	`, mediaID)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, ErrNotFound
+	}
+	return s.GetMediaByID(ctx, mediaID)
 }
 
 func (s *Service) DeleteMedia(ctx context.Context, mediaID int64) error {
@@ -1393,7 +1687,7 @@ type UploadTicketInfo struct {
 }
 
 func (s *Service) CreateUploadTicket(ctx context.Context, in StoreMediaInput) (*UploadTicketInfo, error) {
-	if !ValidScopes[in.Scope] || (in.MediaKind != "photo" && in.MediaKind != "video") {
+	if !ValidScopes[in.Scope] || !ValidMediaKinds[in.MediaKind] {
 		return nil, fmt.Errorf("%w: invalid ticket scope or media_kind", ErrBadInput)
 	}
 	rawToken, err := security.RandomToken(s.Cfg.TokenPrefix("upl"), 32)

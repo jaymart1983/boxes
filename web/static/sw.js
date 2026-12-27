@@ -1,4 +1,4 @@
-const CACHE_NAME = 'boxes-shell-v4';
+const CACHE_NAME = 'boxes-shell-v5';
 const SHARE_CACHE = 'boxes-share-inbox';
 const SHELL_URLS = ['/', '/manifest.webmanifest', '/logo.svg', '/icon-192.png', '/icons/icon-192.png'];
 

@@ -13,6 +13,7 @@
 	let loading = $state(true);
 	let snapOpen = $state(false);
 	let activeAiCount = $state(0);
+	let needsBoxCount = $state(0);
 	let errorAiCount = $state(0);
 	let badgeTimer: ReturnType<typeof setInterval> | null = null;
 	let stopTheme: (() => void) | null = null;
@@ -20,10 +21,11 @@
 	async function refreshProgressBadge() {
 		if (!auth?.authenticated) return;
 		try {
-			const res = await apiFetch<{ counts: { active: number; error: number } }>(
-				'/api/media/progress?limit=1'
-			);
+			const res = await apiFetch<{
+				counts: { active: number; needs_box_assignment?: number; error: number };
+			}>('/api/media/progress?limit=1');
 			activeAiCount = res.counts.active;
+			needsBoxCount = res.counts.needs_box_assignment ?? 0;
 			errorAiCount = res.counts.error;
 		} catch {
 			// ignore transient network errors
@@ -66,6 +68,7 @@
 		loadAuth();
 		badgeTimer = setInterval(refreshProgressBadge, 6000);
 		window.addEventListener('boxes:auth-updated', handleAuthUpdated);
+		window.addEventListener('boxes:pending-updated', refreshProgressBadge);
 		if ('serviceWorker' in navigator) {
 			navigator.serviceWorker.register('/sw.js').catch(() => {});
 		}
@@ -75,6 +78,7 @@
 		stopTheme?.();
 		if (typeof window !== 'undefined') {
 			window.removeEventListener('boxes:auth-updated', handleAuthUpdated);
+			window.removeEventListener('boxes:pending-updated', refreshProgressBadge);
 		}
 		if (badgeTimer) {
 			clearInterval(badgeTimer);
@@ -84,9 +88,16 @@
 
 	let currentPath = $derived($page.url.pathname);
 	let nextPath = $derived($page.url.pathname + $page.url.search);
-	let progressBadge = $derived(activeAiCount > 0 ? activeAiCount : errorAiCount > 0 ? errorAiCount : 0);
+	let progressBadge = $derived(
+		activeAiCount + needsBoxCount > 0
+			? activeAiCount + needsBoxCount
+			: errorAiCount > 0
+				? errorAiCount
+				: 0
+	);
 	let navItems = $derived<NavItem[]>([
 		{ href: '/', label: 'Boxes' },
+		{ href: '/inbox', label: 'Inbox', badge: needsBoxCount > 0 ? needsBoxCount : undefined },
 		{ href: '/locations', label: 'Locations' },
 		{ href: '/progress', label: 'Progress', badge: progressBadge || undefined },
 		{ href: '/dispositions', label: 'Donated / Sold' },
@@ -130,11 +141,22 @@
 	>
 		{#snippet headerActions()}
 			<button class="btn btn-amber btn-sm no-print" type="button" onclick={() => (snapOpen = true)}>
-				+ Snap
+				+ Capture
 			</button>
 		{/snippet}
 
 		<div class="container">
+			{#if needsBoxCount > 0 && currentPath !== '/inbox'}
+				<div class="pending-box-banner no-print">
+					<div>
+						<strong>Needs Box Assignment ({needsBoxCount})</strong>
+						<span class="muted" style="font-size:.86rem;">
+							— AI extracted items from {needsBoxCount === 1 ? 'an import' : `${needsBoxCount} imports`} waiting for you to choose an existing box or create a new one.
+						</span>
+					</div>
+					<a class="btn btn-amber btn-sm" href="/inbox#needs-box">Review &amp; Assign →</a>
+				</div>
+			{/if}
 			{@render children()}
 		</div>
 	</AppShell>
@@ -143,6 +165,18 @@
 {/if}
 
 <style>
+	.pending-box-banner {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: 0.65rem;
+		padding: 0.7rem 0.9rem;
+		margin-bottom: 1rem;
+		border-radius: var(--r-md);
+		background: var(--warn-bg);
+		border: 1px solid var(--warn);
+	}
 	.auth-screen {
 		min-height: 100dvh;
 		display: grid;

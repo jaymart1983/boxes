@@ -51,10 +51,11 @@ type analyzeJob struct {
 	authUserID string
 }
 
-// Analyzer manages server-side Gemini multimodal video/photo auto-cataloging.
+// Analyzer manages server-side Gemini multimodal video/photo/audio auto-cataloging.
 type Analyzer struct {
 	svc        *Service
 	httpClient *http.Client
+	apiBase    string
 	queue      chan analyzeJob
 	wg         sync.WaitGroup
 	closeOnce  sync.Once
@@ -64,6 +65,7 @@ func NewAnalyzer(svc *Service) *Analyzer {
 	a := &Analyzer{
 		svc:        svc,
 		httpClient: &http.Client{Timeout: 5 * time.Minute},
+		apiBase:    geminiAPIBase,
 		queue:      make(chan analyzeJob, aiQueueCapacity),
 	}
 	for i := 0; i < aiWorkerCount; i++ {
@@ -71,6 +73,20 @@ func NewAnalyzer(svc *Service) *Analyzer {
 		go a.worker()
 	}
 	return a
+}
+
+// SetAPIBase overrides the Gemini API base URL (used in tests with httptest).
+func (a *Analyzer) SetAPIBase(base string) {
+	if strings.TrimSpace(base) != "" {
+		a.apiBase = strings.TrimRight(strings.TrimSpace(base), "/")
+	}
+}
+
+func (a *Analyzer) baseURL() string {
+	if a.apiBase != "" {
+		return a.apiBase
+	}
+	return geminiAPIBase
 }
 
 func (a *Analyzer) Close() {
@@ -153,9 +169,12 @@ func (a *Analyzer) AnalyzeMedia(ctx context.Context, mediaID int64, authUserID s
 		return fail(errors.New("media has no local file stored on disk"))
 	}
 
-	if mediaKind == "video" {
+	switch mediaKind {
+	case "video":
 		a.setStage(ctx, mediaID, "Preparing compact video proxy for AI...")
-	} else {
+	case "audio":
+		a.setStage(ctx, mediaID, "Preparing audio clip for AI...")
+	default:
 		a.setStage(ctx, mediaID, "Preparing photo for AI...")
 	}
 
@@ -167,11 +186,19 @@ func (a *Analyzer) AnalyzeMedia(ctx context.Context, mediaID int64, authUserID s
 		return fail(err)
 	}
 
-	var existingBoxNum *int
+	var existingBoxLabel string
 	if boxID != nil {
 		var n *int
-		if a.svc.Pool.QueryRow(ctx, `SELECT box_number FROM box WHERE id = $1`, *boxID).Scan(&n) == nil {
-			existingBoxNum = n
+		var sc, title string
+		if a.svc.Pool.QueryRow(ctx, `SELECT box_number, short_code, title FROM box WHERE id = $1`, *boxID).Scan(&n, &sc, &title) == nil {
+			if n != nil {
+				existingBoxLabel = fmt.Sprintf("Box #%d", *n)
+			} else {
+				existingBoxLabel = fmt.Sprintf("Box %s", sc)
+			}
+			if strings.TrimSpace(title) != "" {
+				existingBoxLabel += " (" + strings.TrimSpace(title) + ")"
+			}
 		}
 	}
 	locMap, _ := a.svc.LocationPathMap(ctx)
@@ -180,15 +207,15 @@ func (a *Analyzer) AnalyzeMedia(ctx context.Context, mediaID int64, authUserID s
 		locNames = append(locNames, p)
 	}
 
-	prompt := buildGeminiPrompt(mediaKind, scope, existingBoxNum, locNames, caption)
-	parsed, err := a.callGemini(ctx, payloadPath, payloadMIME, prompt, func(stage string) {
+	prompt := buildGeminiPrompt(mediaKind, scope, existingBoxLabel, locNames, caption)
+	parsed, err := a.callGemini(ctx, mediaKind, payloadPath, payloadMIME, prompt, func(stage string) {
 		a.setStage(ctx, mediaID, stage)
 	})
 	if err != nil {
 		return fail(err)
 	}
 
-	a.setStage(ctx, mediaID, "Saving box, items, transcript & visual notes...")
+	a.setStage(ctx, mediaID, "Saving items, transcript & notes...")
 	return a.ApplyAnalysis(ctx, mediaID, parsed, authUserID)
 }
 
@@ -209,6 +236,18 @@ func (a *Analyzer) preparePayload(ctx context.Context, mediaKind string, relPath
 			mimeType = "image/jpeg"
 		}
 		return full, mimeType, "", nil
+	}
+
+	if mediaKind == "audio" {
+		full, err := a.svc.Storage.ResolveRel(*relPath)
+		if err != nil {
+			return "", "", "", err
+		}
+		if _, err := os.Stat(full); err != nil {
+			return "", "", "", err
+		}
+		cleanMIME, _ := NormalizeAudioMIME(mimeType, *relPath)
+		return full, cleanMIME, "", nil
 	}
 
 	origFull, err := a.svc.Storage.ResolveRel(*relPath)
@@ -251,7 +290,7 @@ func (a *Analyzer) preparePayload(ctx context.Context, mediaKind string, relPath
 	return origFull, mimeType, "", nil
 }
 
-func (a *Analyzer) callGemini(ctx context.Context, filePath, mimeType, prompt string, onStage func(string)) (map[string]any, error) {
+func (a *Analyzer) callGemini(ctx context.Context, mediaKind, filePath, mimeType, prompt string, onStage func(string)) (map[string]any, error) {
 	st, err := os.Stat(filePath)
 	if err != nil {
 		return nil, err
@@ -291,7 +330,7 @@ func (a *Analyzer) callGemini(ctx context.Context, filePath, mimeType, prompt st
 		defer a.deleteGeminiFile(apiKey, uploadedFileName)
 
 		if onStage != nil {
-			onStage("Waiting for Gemini to process uploaded video...")
+			onStage("Waiting for Gemini to process uploaded media...")
 		}
 		if err := a.waitGeminiFileActive(ctx, apiKey, uploadedFileName); err != nil {
 			return nil, err
@@ -305,7 +344,14 @@ func (a *Analyzer) callGemini(ctx context.Context, filePath, mimeType, prompt st
 	}
 
 	if onStage != nil {
-		onStage(fmt.Sprintf("Gemini (%s) watching & transcribing...", model))
+		switch mediaKind {
+		case "audio":
+			onStage(fmt.Sprintf("Gemini (%s) listening & transcribing audio...", model))
+		case "photo":
+			onStage(fmt.Sprintf("Gemini (%s) inspecting photo...", model))
+		default:
+			onStage(fmt.Sprintf("Gemini (%s) watching & transcribing...", model))
+		}
 	}
 
 	reqBody := map[string]any{
@@ -324,7 +370,7 @@ func (a *Analyzer) callGemini(ctx context.Context, filePath, mimeType, prompt st
 		},
 	}
 	rawReq, _ := json.Marshal(reqBody)
-	endpoint := fmt.Sprintf("%s/v1beta/models/%s:generateContent?key=%s", geminiAPIBase, url.PathEscape(model), url.QueryEscape(apiKey))
+	endpoint := fmt.Sprintf("%s/v1beta/models/%s:generateContent?key=%s", a.baseURL(), url.PathEscape(model), url.QueryEscape(apiKey))
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(rawReq))
 	if err != nil {
 		return nil, err
@@ -366,7 +412,7 @@ func (a *Analyzer) callGemini(ctx context.Context, filePath, mimeType, prompt st
 }
 
 func (a *Analyzer) uploadGeminiFile(ctx context.Context, apiKey, filePath, mimeType string, size int64) (string, string, error) {
-	initURL := fmt.Sprintf("%s/upload/v1beta/files?key=%s", geminiAPIBase, url.QueryEscape(apiKey))
+	initURL := fmt.Sprintf("%s/upload/v1beta/files?key=%s", a.baseURL(), url.QueryEscape(apiKey))
 	metaBody, _ := json.Marshal(map[string]any{"file": map[string]any{"display_name": filepath.Base(filePath)}})
 	initReq, err := http.NewRequestWithContext(ctx, http.MethodPost, initURL, bytes.NewReader(metaBody))
 	if err != nil {
@@ -429,7 +475,7 @@ func (a *Analyzer) uploadGeminiFile(ctx context.Context, apiKey, filePath, mimeT
 
 func (a *Analyzer) waitGeminiFileActive(ctx context.Context, apiKey, fileName string) error {
 	deadline := time.Now().Add(3 * time.Minute)
-	statusURL := fmt.Sprintf("%s/v1beta/%s?key=%s", geminiAPIBase, strings.TrimPrefix(fileName, "/"), url.QueryEscape(apiKey))
+	statusURL := fmt.Sprintf("%s/v1beta/%s?key=%s", a.baseURL(), strings.TrimPrefix(fileName, "/"), url.QueryEscape(apiKey))
 	for time.Now().Before(deadline) {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, statusURL, nil)
 		resp, err := a.httpClient.Do(req)
@@ -463,7 +509,7 @@ func (a *Analyzer) deleteGeminiFile(apiKey, fileName string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	delURL := fmt.Sprintf("%s/v1beta/%s?key=%s", geminiAPIBase, strings.TrimPrefix(fileName, "/"), url.QueryEscape(apiKey))
+	delURL := fmt.Sprintf("%s/v1beta/%s?key=%s", a.baseURL(), strings.TrimPrefix(fileName, "/"), url.QueryEscape(apiKey))
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, delURL, nil)
 	if err == nil {
 		if resp, err := a.httpClient.Do(req); err == nil {
@@ -515,6 +561,7 @@ func (a *Analyzer) ApplyAnalysis(ctx context.Context, mediaID int64, result map[
 
 	detectedScope := strings.ToLower(strField(result, "detected_scope"))
 	detectedBoxNum := intField(result, "box_number")
+	detectedShortCode := strings.ToUpper(strings.TrimSpace(strField(result, "box_short_code")))
 	var summaryParts []string
 
 	// Parse wall tags & items
@@ -532,7 +579,7 @@ func (a *Analyzer) ApplyAnalysis(ctx context.Context, mediaID int64, result map[
 			}
 		}
 	}
-	var rawItems []NewBoxItemInput
+	rawItems := make([]NewBoxItemInput, 0)
 	if arr, ok := result["items"].([]any); ok {
 		for _, el := range arr {
 			if m, ok := el.(map[string]any); ok {
@@ -556,156 +603,48 @@ func (a *Analyzer) ApplyAnalysis(ctx context.Context, mediaID int64, result map[
 		}
 	}
 
-	// 1. Disposition photo/video
-	dispMap, _ := result["disposition"].(map[string]any)
-	dKind := strings.ToLower(strField(dispMap, "kind"))
-	if dispID != nil || (scope == "inbox" && detectedScope == "disposition" && ValidDispositions[dKind]) {
-		dName := strField(dispMap, "name")
-		dColor := strField(dispMap, "color_details")
-		dRecip := strField(dispMap, "recipient_or_buyer")
-		dNotes := strField(dispMap, "notes")
-		if dNotes == "" {
-			dNotes = newCap
-		}
-		if dispID != nil {
-			var curName, curDisp string
-			if a.svc.Pool.QueryRow(ctx, `SELECT name, disposition FROM disposition_item WHERE id = $1`, *dispID).Scan(&curName, &curDisp) == nil {
-				finalName := curName
-				if placeholderDispositionLabels[strings.ToLower(strings.TrimSpace(curName))] && dName != "" {
-					finalName = dName
-				}
-				_, _ = a.svc.Pool.Exec(ctx, `
-					UPDATE disposition_item
-					SET name = $1,
-					    color_details = CASE WHEN color_details = '' THEN $2 ELSE color_details END,
-					    recipient_or_buyer = CASE WHEN recipient_or_buyer = '' THEN $3 ELSE recipient_or_buyer END,
-					    notes = CASE WHEN notes = '' THEN $4 ELSE notes END
-					WHERE id = $5
-				`, finalName, dColor, dRecip, dNotes, *dispID)
-				summaryParts = append(summaryParts, fmt.Sprintf("Identified %s item: %s", curDisp, finalName))
+	aiTitle := truncateStr(strField(result, "box_title"), 200)
+	aiRoom := truncateStr(strField(result, "category_room"), 100)
+	aiLocName := truncateStr(strField(result, "location_name"), 150)
+	aiPos := truncateStr(strField(result, "position_hint"), 200)
+	aiNotes := truncateStr(strField(result, "notes"), 500)
+	aiFragile := boolField(result, "is_fragile")
+	aiPriority := boolField(result, "is_priority")
+
+	finalAIStatus := "done"
+	var pendingJSON *string
+
+	attachToExistingBox := func(existingID int64, existingNum *int, existingCode string, existingLocID *int64) {
+		boxID = &existingID
+		scope = "box"
+		resolvedLoc := existingLocID
+		if resolvedLoc == nil && aiLocName != "" {
+			if loc, err := a.svc.ResolveOrCreateLocation(ctx, aiLocName); err == nil {
+				resolvedLoc = &loc.ID
 			}
-		} else {
-			finalName := dName
-			if finalName == "" {
-				finalName = newCap
-			}
-			if finalName == "" {
-				finalName = strings.ToUpper(dKind[:1]) + dKind[1:] + " item"
-			}
-			var createdID int64
-			if err := a.svc.Pool.QueryRow(ctx, `
-				INSERT INTO disposition_item (name, disposition, color_details, recipient_or_buyer, notes, source, auth_user_id)
-				VALUES ($1, $2, $3, $4, $5, 'ai', $6::uuid) RETURNING id
-			`, finalName, dKind, dColor, dRecip, dNotes, nullableUUID(authUserID)).Scan(&createdID); err == nil {
-				dispID = &createdID
-				scope = "disposition"
-				summaryParts = append(summaryParts, fmt.Sprintf("Logged %s item: %s", dKind, finalName))
-			}
-		}
-	} else if locID != nil || (scope == "inbox" && detectedScope == "location" && len(wallTags) > 0) {
-		// 2. Storage-unit wall photo
-		if locID == nil {
-			if locName := strField(result, "location_name"); locName != "" {
-				if loc, err := a.svc.ResolveOrCreateLocation(ctx, locName); err == nil {
-					locID = &loc.ID
-				}
-			}
-		}
-		if locID != nil {
-			scope = "location"
 		}
 		_, _ = a.svc.Pool.Exec(ctx, `
-			UPDATE media_asset SET scope = $1, location_id = $2, caption = $3, transcript = $4, visual_notes = $5 WHERE id = $6
-		`, scope, locID, newCap, newTrans, newVis, mediaID)
-		if len(wallTags) > 0 {
-			tagged, _ := a.svc.TagBoxesInLocationPhoto(ctx, mediaID, wallTags, true)
-			nums := make([]string, 0, len(tagged))
-			for _, t := range tagged {
-				if t.BoxNumber != nil {
-					nums = append(nums, fmt.Sprintf("#%d", *t.BoxNumber))
-				}
-			}
-			summaryParts = append(summaryParts, fmt.Sprintf("Tagged %d box(es) in wall photo (%s)", len(tagged), strings.Join(nums, ", ")))
-		} else {
-			summaryParts = append(summaryParts, "Visually indexed storage overview photo")
-		}
-	} else if boxID != nil || detectedBoxNum != nil {
-		// 3. Box photo or walkthrough video
-		var existingID int64
-		var existingNum *int
-		var existingCode string
-		var existingLocID *int64
-		found := false
-		if boxID != nil {
-			found = a.svc.Pool.QueryRow(ctx, `SELECT id, box_number, short_code, location_id FROM box WHERE id = $1`, *boxID).
-				Scan(&existingID, &existingNum, &existingCode, &existingLocID) == nil
-		}
-		if !found && detectedBoxNum != nil {
-			found = a.svc.Pool.QueryRow(ctx, `SELECT id, box_number, short_code, location_id FROM box WHERE box_number = $1`, *detectedBoxNum).
-				Scan(&existingID, &existingNum, &existingCode, &existingLocID) == nil
-		}
-
-		aiTitle := truncateStr(strField(result, "box_title"), 200)
-		aiRoom := truncateStr(strField(result, "category_room"), 100)
-		aiLocName := truncateStr(strField(result, "location_name"), 150)
-		aiPos := truncateStr(strField(result, "position_hint"), 200)
-		aiFragile := boolField(result, "is_fragile")
-		aiPriority := boolField(result, "is_priority")
+			UPDATE box
+			SET title = CASE WHEN title = '' THEN $1 ELSE title END,
+			    category_room = CASE WHEN category_room = '' THEN $2 ELSE category_room END,
+			    location_id = COALESCE(location_id, $3),
+			    position_hint = CASE WHEN position_hint = '' THEN $4 ELSE position_hint END,
+			    is_fragile = is_fragile OR $5,
+			    is_priority = is_priority OR $6,
+			    status = CASE WHEN status = 'unassigned' THEN 'packing' ELSE status END,
+			    updated_at = now()
+			WHERE id = $7
+		`, aiTitle, aiRoom, resolvedLoc, aiPos, aiFragile, aiPriority, existingID)
 
 		var boxLabel string
-		if found {
-			boxID = &existingID
-			resolvedLoc := existingLocID
-			if resolvedLoc == nil && aiLocName != "" {
-				if loc, err := a.svc.ResolveOrCreateLocation(ctx, aiLocName); err == nil {
-					resolvedLoc = &loc.ID
-				}
-			}
-			_, _ = a.svc.Pool.Exec(ctx, `
-				UPDATE box
-				SET title = CASE WHEN title = '' THEN $1 ELSE title END,
-				    category_room = CASE WHEN category_room = '' THEN $2 ELSE category_room END,
-				    location_id = COALESCE(location_id, $3),
-				    position_hint = CASE WHEN position_hint = '' THEN $4 ELSE position_hint END,
-				    is_fragile = is_fragile OR $5,
-				    is_priority = is_priority OR $6,
-				    status = CASE WHEN status = 'unassigned' THEN 'packing' ELSE status END,
-				    updated_at = now()
-				WHERE id = $7
-			`, aiTitle, aiRoom, resolvedLoc, aiPos, aiFragile, aiPriority, existingID)
-			if existingNum != nil {
-				boxLabel = strconv.Itoa(*existingNum)
-			} else {
-				boxLabel = existingCode
-			}
+		if existingNum != nil {
+			boxLabel = "#" + strconv.Itoa(*existingNum)
 		} else {
-			st := "packing"
-			id, err := a.svc.UpsertBox(ctx, UpsertBoxInput{
-				BoxNumber:    detectedBoxNum,
-				Title:        nonEmptyPtr(aiTitle),
-				CategoryRoom: nonEmptyPtr(aiRoom),
-				Status:       &st,
-				IsFragile:    &aiFragile,
-				IsPriority:   &aiPriority,
-				LocationName: aiLocName,
-				PositionHint: nonEmptyPtr(aiPos),
-				AuthUserID:   authUserID,
-			})
-			if err != nil {
-				return nil, err
-			}
-			boxID = &id
-			if detectedBoxNum != nil {
-				boxLabel = strconv.Itoa(*detectedBoxNum)
-			} else {
-				boxLabel = strconv.FormatInt(id, 10)
-			}
+			boxLabel = existingCode
 		}
-
-		scope = "box"
 		var added []BoxItem
 		if len(rawItems) > 0 {
-			added, _ = a.svc.AddItemsToBox(ctx, *boxID, rawItems, "ai")
+			added, _ = a.svc.AddItemsToBox(ctx, existingID, rawItems, "ai")
 		}
 		itemNote := "no new items"
 		if len(added) > 0 {
@@ -715,13 +654,154 @@ func (a *Analyzer) ApplyAnalysis(ctx context.Context, mediaID int64, result map[
 		if newTrans != "" {
 			extra = " + transcript"
 		}
-		summaryParts = append(summaryParts, fmt.Sprintf("Cataloged Box #%s (%s%s)", boxLabel, itemNote, extra))
-	} else {
-		extra := "Visually indexed"
-		if newTrans != "" {
-			extra = "Transcribed & visually indexed"
+		summaryParts = append(summaryParts, fmt.Sprintf("Cataloged Box %s (%s%s)", boxLabel, itemNote, extra))
+	}
+
+	// 0. Direct Add to Existing Box: when media was uploaded directly to a specific box_id,
+	// bypass all box-guessing/creation and add extracted items directly to that exact box.
+	if boxID != nil {
+		var existingID int64
+		var existingNum *int
+		var existingCode string
+		var existingLocID *int64
+		if a.svc.Pool.QueryRow(ctx, `SELECT id, box_number, short_code, location_id FROM box WHERE id = $1`, *boxID).
+			Scan(&existingID, &existingNum, &existingCode, &existingLocID) == nil {
+			attachToExistingBox(existingID, existingNum, existingCode, existingLocID)
+		} else {
+			boxID = nil
 		}
-		summaryParts = append(summaryParts, extra+" (no box # detected — assign a box below)")
+	}
+
+	if boxID == nil {
+		// 1. Disposition photo/video/audio
+		dispMap, _ := result["disposition"].(map[string]any)
+		dKind := strings.ToLower(strField(dispMap, "kind"))
+		if dispID != nil || (scope == "inbox" && detectedScope == "disposition" && ValidDispositions[dKind]) {
+			dName := strField(dispMap, "name")
+			dColor := strField(dispMap, "color_details")
+			dRecip := strField(dispMap, "recipient_or_buyer")
+			dNotes := strField(dispMap, "notes")
+			if dNotes == "" {
+				dNotes = newCap
+			}
+			if dispID != nil {
+				var curName, curDisp string
+				if a.svc.Pool.QueryRow(ctx, `SELECT name, disposition FROM disposition_item WHERE id = $1`, *dispID).Scan(&curName, &curDisp) == nil {
+					finalName := curName
+					if placeholderDispositionLabels[strings.ToLower(strings.TrimSpace(curName))] && dName != "" {
+						finalName = dName
+					}
+					_, _ = a.svc.Pool.Exec(ctx, `
+						UPDATE disposition_item
+						SET name = $1,
+						    color_details = CASE WHEN color_details = '' THEN $2 ELSE color_details END,
+						    recipient_or_buyer = CASE WHEN recipient_or_buyer = '' THEN $3 ELSE recipient_or_buyer END,
+						    notes = CASE WHEN notes = '' THEN $4 ELSE notes END
+						WHERE id = $5
+					`, finalName, dColor, dRecip, dNotes, *dispID)
+					summaryParts = append(summaryParts, fmt.Sprintf("Identified %s item: %s", curDisp, finalName))
+				}
+			} else {
+				finalName := dName
+				if finalName == "" {
+					finalName = newCap
+				}
+				if finalName == "" {
+					finalName = strings.ToUpper(dKind[:1]) + dKind[1:] + " item"
+				}
+				var createdID int64
+				if err := a.svc.Pool.QueryRow(ctx, `
+					INSERT INTO disposition_item (name, disposition, color_details, recipient_or_buyer, notes, source, auth_user_id)
+					VALUES ($1, $2, $3, $4, $5, 'ai', $6::uuid) RETURNING id
+				`, finalName, dKind, dColor, dRecip, dNotes, nullableUUID(authUserID)).Scan(&createdID); err == nil {
+					dispID = &createdID
+					scope = "disposition"
+					summaryParts = append(summaryParts, fmt.Sprintf("Logged %s item: %s", dKind, finalName))
+				}
+			}
+		} else if locID != nil || (scope == "inbox" && detectedScope == "location" && len(wallTags) > 0) {
+			// 2. Storage-unit wall photo
+			if locID == nil {
+				if aiLocName != "" {
+					if loc, err := a.svc.ResolveOrCreateLocation(ctx, aiLocName); err == nil {
+						locID = &loc.ID
+					}
+				}
+			}
+			if locID != nil {
+				scope = "location"
+			}
+			_, _ = a.svc.Pool.Exec(ctx, `
+				UPDATE media_asset SET scope = $1, location_id = $2, caption = $3, transcript = $4, visual_notes = $5 WHERE id = $6
+			`, scope, locID, newCap, newTrans, newVis, mediaID)
+			if len(wallTags) > 0 {
+				tagged, _ := a.svc.TagBoxesInLocationPhoto(ctx, mediaID, wallTags, true)
+				nums := make([]string, 0, len(tagged))
+				for _, t := range tagged {
+					if t.BoxNumber != nil {
+						nums = append(nums, fmt.Sprintf("#%d", *t.BoxNumber))
+					}
+				}
+				summaryParts = append(summaryParts, fmt.Sprintf("Tagged %d box(es) in wall photo (%s)", len(tagged), strings.Join(nums, ", ")))
+			} else {
+				summaryParts = append(summaryParts, "Visually indexed storage overview photo")
+			}
+		} else {
+			// 3. Check whether AI confidently matched an EXISTING box by box_number or short_code.
+			var existingID int64
+			var existingNum *int
+			var existingCode string
+			var existingLocID *int64
+			matchedExisting := false
+
+			if detectedBoxNum != nil {
+				matchedExisting = a.svc.Pool.QueryRow(ctx, `SELECT id, box_number, short_code, location_id FROM box WHERE box_number = $1`, *detectedBoxNum).
+					Scan(&existingID, &existingNum, &existingCode, &existingLocID) == nil
+			}
+			if !matchedExisting && detectedShortCode != "" {
+				matchedExisting = a.svc.Pool.QueryRow(ctx, `SELECT id, box_number, short_code, location_id FROM box WHERE upper(short_code) = upper($1)`, detectedShortCode).
+					Scan(&existingID, &existingNum, &existingCode, &existingLocID) == nil
+			}
+
+			if matchedExisting {
+				attachToExistingBox(existingID, existingNum, existingCode, existingLocID)
+			} else {
+				// 4. Unknown box: do NOT auto-create a box! Persist media + extracted items & suggestions
+				// as a Pending Import (`needs_box_assignment`) so the user can choose Existing Box vs New Box.
+				finalAIStatus = "needs_box_assignment"
+				suggestedTitle := aiTitle
+				if suggestedTitle == "" {
+					suggestedTitle = truncateStr(newCap, 120)
+				}
+				notesVal := aiNotes
+				if notesVal == "" && newCap != "" && newCap != suggestedTitle {
+					notesVal = newCap
+				}
+				pending := PendingBoxImport{
+					SuggestedBoxNumber: detectedBoxNum,
+					SuggestedShortCode: detectedShortCode,
+					SuggestedTitle:     suggestedTitle,
+					CategoryRoom:       aiRoom,
+					LocationName:       aiLocName,
+					PositionHint:       aiPos,
+					IsFragile:          aiFragile,
+					IsPriority:         aiPriority,
+					Notes:              notesVal,
+					Items:              rawItems,
+				}
+				if b, err := json.Marshal(pending); err == nil {
+					s := string(b)
+					pendingJSON = &s
+				}
+				if len(rawItems) > 0 {
+					summaryParts = append(summaryParts, fmt.Sprintf("Extracted %d item(s) — choose an existing box or create a new box", len(rawItems)))
+				} else if newTrans != "" {
+					summaryParts = append(summaryParts, "Transcribed — choose an existing box or create a new box")
+				} else {
+					summaryParts = append(summaryParts, "Analyzed — choose an existing box or create a new box")
+				}
+			}
+		}
 	}
 
 	aiSummary := truncateStr(strings.Join(summaryParts, "; "), 400)
@@ -729,16 +809,16 @@ func (a *Analyzer) ApplyAnalysis(ctx context.Context, mediaID int64, result map[
 		UPDATE media_asset
 		SET scope = $1, box_id = $2, location_id = $3, disposition_id = $4,
 		    caption = $5, transcript = $6, visual_notes = $7,
-		    ai_status = 'done', ai_summary = $8, ai_error = '', ai_analyzed_at = now()
-		WHERE id = $9
-	`, scope, boxID, locID, dispID, newCap, newTrans, newVis, aiSummary, mediaID)
+		    ai_status = $8, ai_pending_payload = $9::jsonb, ai_summary = $10, ai_error = '', ai_analyzed_at = now()
+		WHERE id = $11
+	`, scope, boxID, locID, dispID, newCap, newTrans, newVis, finalAIStatus, pendingJSON, aiSummary, mediaID)
 	if err != nil {
 		return nil, err
 	}
 	return a.svc.GetMediaByID(ctx, mediaID)
 }
 
-func buildGeminiPrompt(mediaKind, currentScope string, existingBoxNum *int, existingLocs []string, existingCaption string) string {
+func buildGeminiPrompt(mediaKind, currentScope, existingBoxLabel string, existingLocs []string, existingCaption string) string {
 	locHint := "(none saved yet)"
 	if len(existingLocs) > 0 {
 		maxL := len(existingLocs)
@@ -747,57 +827,66 @@ func buildGeminiPrompt(mediaKind, currentScope string, existingBoxNum *int, exis
 		}
 		locHint = strings.Join(existingLocs[:maxL], ", ")
 	}
-	boxHint := "unknown (read or listen for it)"
-	if existingBoxNum != nil {
-		boxHint = fmt.Sprintf("Box #%d", *existingBoxNum)
+	boxHint := "unknown (read or listen for an explicit box number or 6-character tag code; leave null if none is clearly stated or shown)"
+	if existingBoxLabel != "" {
+		boxHint = fmt.Sprintf("%s — DIRECT ATTACH (do NOT create or switch boxes; focus on extracting every item, quantity, color, and note for this box)", existingBoxLabel)
 	}
 	capHint := strings.TrimSpace(existingCaption)
 	if capHint == "" {
 		capHint = "(none)"
 	}
 	action := "inspect this photo"
-	if mediaKind == "video" {
+	switch mediaKind {
+	case "video":
 		action = "watch the ENTIRE video AND listen closely to ALL spoken narration"
+	case "audio":
+		action = "listen closely to the ENTIRE spoken audio recording"
 	}
 
 	return fmt.Sprintf(`You are the AI inventory cataloger for a family's Boxes app.
 Carefully %s.
 
 Context:
+- Media type: %s
 - Current media scope: %s
 - Currently linked box: %s
 - User note/caption: %s
 - Known storage locations: %s
 
 Instructions:
-1. Determine what this media shows:
-   - "box": Inside or outside of a moving box (single box photo or narrated box walkthrough video).
+1. Determine what this media represents:
+   - "box": Inside or outside of a moving box (single box photo, narrated box walkthrough video, or spoken audio inventory list of items in a box).
    - "location": Storage unit / garage wall overview photo showing multiple stacked boxes with visible giant numbers.
    - "disposition": Pile or item being donated, sold, trashed, or kept loose.
 2. For a "box":
-   - Read any giant handwritten or printed box number OR listen for the speaker saying a box number (e.g. "This is box 14"). Put the integer in box_number (or null if none).
-   - Extract EVERY item mentioned aloud OR visible in the box into items (include color, material, quantity, and rough category).
-   - Suggest a concise box_title (e.g. "Kitchen Cookware & Small Appliances") and category_room (e.g. "Kitchen").
+   - Read any giant handwritten or printed box number OR listen for the speaker explicitly saying a box number (e.g. "This is box 14"). Put the integer in box_number (or null if none is clearly mentioned/visible — NEVER guess a box number).
+   - If a 6-character alphanumeric box tag code is visible or spoken, put it in box_short_code (or "" if none).
+   - Extract EVERY item mentioned aloud OR visible in the box into items (include quantity, color_details/material, category, and notes).
+   - Suggest a concise box_title (e.g. "Kitchen Cookware & Small Appliances"), category_room (e.g. "Kitchen"), and location_name if mentioned.
    - Set is_fragile=true if glass, ceramics, breakables, or fragile labels are mentioned/visible.
+   - Set is_priority=true if the speaker mentions needing the box soon or opening it first.
 3. For a "location":
    - List EVERY visible giant box number in location_box_tags with a short spatial position_hint (e.g. "bottom-left, under Box 12").
 4. For a "disposition":
    - Fill disposition with kind (donated|sold|trashed|loose|with_us), a concise descriptive name of the item(s), color_details, and any mentioned recipient_or_buyer.
 5. ALWAYS fill:
-   - transcript: verbatim speech transcript from the video audio (empty string "" for silent videos or photos).
-   - visual_notes: rich description of ALL visible objects, colors, fabrics, labels, and background items (even items not explicitly spoken) so future searches like "green tablecloth" succeed.
+   - transcript: verbatim speech transcript from video or audio recordings (empty string "" for silent videos or photos).
+   - visual_notes: rich description of ALL visible objects, colors, fabrics, labels, and background items for photos/videos (empty string "" for audio-only clips).
+   - notes: any extra spoken reminders or packing notes not captured by individual items.
    - caption: short 1-sentence human summary.
 
 Return ONLY valid JSON matching this exact schema:
 {
   "detected_scope": "box" | "location" | "disposition" | "inbox",
   "box_number": integer or null,
+  "box_short_code": string,
   "box_title": string,
   "category_room": string,
   "location_name": string,
   "position_hint": string,
   "is_fragile": boolean,
   "is_priority": boolean,
+  "notes": string,
   "caption": string,
   "transcript": string,
   "visual_notes": string,
@@ -814,7 +903,7 @@ Return ONLY valid JSON matching this exact schema:
     "recipient_or_buyer": string,
     "notes": string
   }
-}`, action, currentScope, boxHint, capHint, locHint)
+}`, action, mediaKind, currentScope, boxHint, capHint, locHint)
 }
 
 func strField(m map[string]any, key string) string {

@@ -13,6 +13,8 @@
 	import { boxShareUrl } from '$lib/qr';
 	import QrSvg from '$lib/components/QrSvg.svelte';
 	import QuickSnapModal from '$lib/components/QuickSnapModal.svelte';
+	import AudioRecorder from '$lib/components/AudioRecorder.svelte';
+	import { uploadMediaFile } from '$lib/upload';
 
 	let refParam = $derived($page.params.ref ?? '');
 	let box = $state<BoxDetail | null>(null);
@@ -50,6 +52,32 @@
 	let pollTimer: ReturnType<typeof setInterval> | null = null;
 
 	let snapOpen = $state(false);
+	let showQuickVoice = $state(false);
+	let importingVoice = $state(false);
+
+	async function importRecordedVoiceToBox(file: File) {
+		if (!box) return;
+		importingVoice = true;
+		errorMsg = '';
+		okMsg = '';
+		try {
+			await uploadMediaFile({
+				file,
+				scope: 'box',
+				boxId: box.id,
+				autoAnalyze: true
+			});
+			showQuickVoice = false;
+			okMsg = aiEnabled
+				? 'Voice note added directly to this box — AI is transcribing & extracting items now.'
+				: 'Voice note attached to this box.';
+			await loadBox(true);
+		} catch (err) {
+			errorMsg = err instanceof Error ? err.message : 'Failed to upload voice note.';
+		} finally {
+			importingVoice = false;
+		}
+	}
 
 	function syncPolling(b: BoxDetail | null) {
 		const active = Boolean(
@@ -269,7 +297,7 @@
 		<span class="badge">{box.short_code}</span>
 		<div class="spacer"></div>
 		<button class="btn btn-amber btn-sm" type="button" onclick={() => (snapOpen = true)}>
-			+ Photo / Video
+			+ Add Media / AI Import
 		</button>
 		<a class="btn btn-sm" href="/labels?box={box.box_number ?? box.short_code}">Print Label</a>
 	</div>
@@ -429,20 +457,46 @@
 
 	<div class="card" style="margin-top:1rem;">
 		<div class="row" style="margin-bottom:.75rem;">
-			<h2 style="margin:0; font-size:1.05rem;">Photos &amp; Walkthrough Videos ({box.media.length})</h2>
+			<h2 style="margin:0; font-size:1.05rem;">Photos, Videos &amp; Audio ({box.media.length})</h2>
 			<div class="spacer"></div>
+			<button
+				class="btn btn-sm"
+				type="button"
+				onclick={() => (showQuickVoice = !showQuickVoice)}
+			>
+				{showQuickVoice ? 'Close Recorder' : '● Record Audio Note'}
+			</button>
 			<button class="btn btn-amber btn-sm" type="button" onclick={() => (snapOpen = true)}>
-				+ Add Photo / Video
+				+ Add Media / AI Import to This Box
 			</button>
 		</div>
 
+		{#if showQuickVoice}
+			<div style="margin-bottom:.85rem;">
+				<AudioRecorder
+					disabled={importingVoice}
+					importLabel={importingVoice
+						? 'Uploading...'
+						: `Import Audio Directly to ${formatBoxNumber(box.box_number, box.short_code)}`}
+					onImport={importRecordedVoiceToBox}
+				/>
+			</div>
+		{/if}
+
 		{#if box.media.length === 0}
-			<p class="muted" style="margin:0;">No photos or videos attached yet.</p>
+			<p class="muted" style="margin:0;">
+				No photos, videos, or audio clips attached yet. Use <strong>Add Media / AI Import to This Box</strong> or record a spoken inventory note directly into this box.
+			</p>
 		{:else}
 			<div class="grid-2">
 				{#each box.media as m (m.id)}
 					<div class="media-card">
-						{#if m.media_kind === 'video' && m.file_url}
+						{#if m.media_kind === 'audio' && m.file_url}
+							<div class="audio-card-player">
+								<span class="badge badge-teal">Audio Clip</span>
+								<audio controls src={m.file_url} style="width:100%; margin-top:.4rem;"></audio>
+							</div>
+						{:else if m.media_kind === 'video' && m.file_url}
 							<!-- svelte-ignore a11y_media_has_caption -->
 							<video controls playsinline poster={m.thumb_url ?? undefined} src={m.file_url} class="media-el"></video>
 						{:else if m.medium_url || m.file_url}
@@ -465,12 +519,16 @@
 							{/if}
 							{#if m.ai_status === 'queued' || m.ai_status === 'processing'}
 								<span class="badge badge-amber">
-									{m.ai_status === 'processing' ? 'AI watching...' : 'AI queued...'}
+									{m.ai_status === 'processing'
+										? m.media_kind === 'audio'
+											? 'AI listening...'
+											: 'AI watching...'
+										: 'AI queued...'}
 								</span>
 							{:else if m.ai_status === 'done'}
 								<span class="badge badge-teal">AI done</span>
 							{:else if m.ai_status === 'error'}
-								<span class="badge badge-red">AI error</span>
+								<span class="badge badge-danger">AI error</span>
 							{/if}
 							<div class="spacer"></div>
 							{#if aiEnabled && m.storage_mode === 'local'}
@@ -524,11 +582,19 @@
 		bind:open={snapOpen}
 		defaultScope="box"
 		defaultBoxRef={String(box.box_number ?? box.short_code)}
-		onUploaded={loadBox}
+		lockedBoxId={box.id}
+		lockedBoxLabel={formatBoxNumber(box.box_number, box.short_code)}
+		onUploaded={() => loadBox(true)}
 	/>
 {/if}
 
 <style>
+	.audio-card-player {
+		padding: 0.65rem;
+		border-radius: 8px;
+		background: var(--surface-subtle);
+		border: 1px solid var(--border-subtle);
+	}
 	.stack {
 		display: flex;
 		flex-direction: column;

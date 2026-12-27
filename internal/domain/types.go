@@ -27,6 +27,11 @@ var (
 		"disposition": true,
 		"inbox":       true,
 	}
+	ValidMediaKinds = map[string]bool{
+		"photo": true,
+		"video": true,
+		"audio": true,
+	}
 	DispositionDefaultLabels = map[string]string{
 		"donated": "Donated items",
 		"sold":    "Sold items",
@@ -116,38 +121,53 @@ type MediaBoxTag struct {
 	DetectedLabel string `json:"detected_label"`
 }
 
+type PendingBoxImport struct {
+	SuggestedBoxNumber *int              `json:"suggested_box_number,omitempty"`
+	SuggestedShortCode string            `json:"suggested_short_code,omitempty"`
+	SuggestedTitle     string            `json:"suggested_title"`
+	CategoryRoom       string            `json:"category_room"`
+	LocationName       string            `json:"location_name"`
+	PositionHint       string            `json:"position_hint"`
+	IsFragile          bool              `json:"is_fragile"`
+	IsPriority         bool              `json:"is_priority"`
+	Notes              string            `json:"notes"`
+	Items              []NewBoxItemInput `json:"items"`
+}
+
 type MediaAsset struct {
-	ID             int64         `json:"id"`
-	MediaKind      string        `json:"media_kind"`
-	Scope          string        `json:"scope"`
-	BoxID          *int64        `json:"box_id"`
-	BoxNumber      *int          `json:"box_number,omitempty"`
-	BoxShortCode   *string       `json:"box_short_code,omitempty"`
-	LocationID     *int64        `json:"location_id"`
-	DispositionID  *int64        `json:"disposition_id"`
-	StorageMode    string        `json:"storage_mode"`
-	MIMEType       string        `json:"mime_type"`
-	ByteSize       int64         `json:"byte_size"`
-	DurationSec    *float64      `json:"duration_sec"`
-	Width          *int          `json:"width"`
-	Height         *int          `json:"height"`
-	ExternalSource *string       `json:"external_source"`
-	ExternalID     *string       `json:"external_id"`
-	ExternalURL    *string       `json:"external_url"`
-	Caption        string        `json:"caption"`
-	Transcript     string        `json:"transcript"`
-	VisualNotes    string        `json:"visual_notes"`
-	AIStatus       string        `json:"ai_status"`
-	AISummary      string        `json:"ai_summary"`
-	AIError        string        `json:"ai_error"`
-	AIAnalyzedAt   *string       `json:"ai_analyzed_at"`
-	CapturedAt     *string       `json:"captured_at"`
-	CreatedAt      *string       `json:"created_at"`
-	FileURL        *string       `json:"file_url"`
-	MediumURL      *string       `json:"medium_url"`
-	ThumbURL       *string       `json:"thumb_url"`
-	Keyframes      []Keyframe    `json:"keyframes,omitempty"`
-	BoxTags        []MediaBoxTag `json:"box_tags,omitempty"`
+	ID              int64             `json:"id"`
+	MediaKind       string            `json:"media_kind"`
+	Scope           string            `json:"scope"`
+	BoxID           *int64            `json:"box_id"`
+	BoxNumber       *int              `json:"box_number,omitempty"`
+	BoxShortCode    *string           `json:"box_short_code,omitempty"`
+	BoxTitle        string            `json:"box_title,omitempty"`
+	LocationID      *int64            `json:"location_id"`
+	DispositionID   *int64            `json:"disposition_id"`
+	StorageMode     string            `json:"storage_mode"`
+	MIMEType        string            `json:"mime_type"`
+	ByteSize        int64             `json:"byte_size"`
+	DurationSec     *float64          `json:"duration_sec"`
+	Width           *int              `json:"width"`
+	Height          *int              `json:"height"`
+	ExternalSource  *string           `json:"external_source"`
+	ExternalID      *string           `json:"external_id"`
+	ExternalURL     *string           `json:"external_url"`
+	Caption         string            `json:"caption"`
+	Transcript      string            `json:"transcript"`
+	VisualNotes     string            `json:"visual_notes"`
+	AIStatus        string            `json:"ai_status"`
+	AISummary       string            `json:"ai_summary"`
+	AIError         string            `json:"ai_error"`
+	AIAnalyzedAt    *string           `json:"ai_analyzed_at"`
+	AIPendingImport *PendingBoxImport `json:"ai_pending_import,omitempty"`
+	CapturedAt      *string           `json:"captured_at"`
+	CreatedAt       *string           `json:"created_at"`
+	FileURL         *string           `json:"file_url"`
+	MediumURL       *string           `json:"medium_url"`
+	ThumbURL        *string           `json:"thumb_url"`
+	Keyframes       []Keyframe        `json:"keyframes,omitempty"`
+	BoxTags         []MediaBoxTag     `json:"box_tags,omitempty"`
 }
 
 type BoxSummary struct {
