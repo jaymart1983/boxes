@@ -196,3 +196,85 @@ test('SignInCard maps only allowlisted auth_error query codes and never reflects
   }
   assert.match(apiSrc, /u\.searchParams\.has\('auth_error'\)/);
 });
+
+test('SignInCard adapts registration copy when public_signup_enabled is true while keeping Turnstile gating intact', () => {
+  const signInSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'SignInCard.svelte'), 'utf8');
+  const apiSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'api.ts'), 'utf8');
+
+  assert.match(apiSrc, /public_signup_enabled\?:\s*boolean/);
+  assert.match(signInSrc, /publicSignup\?:\s*boolean/);
+  assert.match(signInSrc, /cfg\.public_signup_enabled/);
+  assert.match(signInSrc, /Sign in or register with your Google account to get started\./);
+  assert.match(signInSrc, /Continue with Google/);
+  assert.match(signInSrc, /New here\? Signing in with Google automatically creates your account\./);
+  assert.match(signInSrc, /disabled=\{!turnstileToken \|\| busy\}/);
+});
+
+test('SignInCard supports opt-in email/password auth modes and auth_action=verify|reset auto-entry', () => {
+  const signInSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'SignInCard.svelte'), 'utf8');
+  const apiSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'api.ts'), 'utf8');
+
+  assert.match(apiSrc, /password_auth_enabled\?:\s*boolean/);
+  assert.match(apiSrc, /u\.searchParams\.has\('auth_action'\)/);
+  assert.match(signInSrc, /passwordAuthEnabled\?:\s*boolean/);
+  assert.match(signInSrc, /cfg\.password_auth_enabled/);
+  assert.match(signInSrc, /get\('auth_action'\)/);
+  assert.match(signInSrc, /action === 'verify' \|\| action === 'reset'/);
+  assert.match(signInSrc, /\/auth\/password\/login/);
+  assert.match(signInSrc, /\/auth\/password\/register/);
+  assert.match(signInSrc, /\/auth\/password\/verify/);
+  assert.match(signInSrc, /\/auth\/password\/forgot/);
+  assert.match(signInSrc, /\/auth\/password\/reset/);
+  assert.match(signInSrc, /Send Verification Email/);
+  assert.match(signInSrc, /Verify & Create Account/);
+  assert.match(signInSrc, /Send Reset Email/);
+  assert.match(signInSrc, /Reset Password & Sign In/);
+  assert.match(signInSrc, /minlength="10"/);
+});
+
+test('SignInCard avoids Svelte-interpolated pattern="{...}" and normalizes 6-digit codes cleanly', () => {
+  const signInSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'SignInCard.svelte'), 'utf8');
+
+  assert.doesNotMatch(signInSrc, /pattern="[^"]*\{/);
+  assert.doesNotMatch(signInSrc, /pattern='[^']*\{/);
+  assert.match(signInSrc, /maxlength="12"/);
+  assert.match(signInSrc, /verifCode\.replace\(\/\\D\/g,\s*''\)/);
+  assert.match(signInSrc, /\/\^\\d\{6\}\$\/\.test\(cleanCode\)/);
+  assert.match(signInSrc, /Please enter the 6-digit verification code from your email\./);
+});
+
+test('ProfileSettingsPanel enforces mobile overflow protection and selectable/auto-detected IANA timezone dropdown', async () => {
+  const panelSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'ProfileSettingsPanel.svelte'), 'utf8');
+  const indexSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'index.ts'), 'utf8');
+  const tzSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'timezone.ts'), 'utf8');
+
+  // Mobile responsive fit rules (zero horizontal overflow on 360px-412px)
+  assert.match(panelSrc, /\.profile-panel\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  assert.match(panelSrc, /\.avatar-row\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  assert.match(panelSrc, /\.avatar-actions\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  assert.match(panelSrc, /\.timezone-row\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+
+  // Selectable IANA timezone <select> + auto-detection + device button
+  assert.match(panelSrc, /<select[\s\S]*id="mwap-profile-tz"/);
+  assert.match(panelSrc, /COMMON_US_TIMEZONES/);
+  assert.match(panelSrc, /inferTimezoneFromAddress/);
+  assert.match(panelSrc, /Auto-detected from address/);
+  assert.match(panelSrc, /Detect from address/);
+  assert.match(panelSrc, /Use device timezone/);
+  assert.match(tzSrc, /supportedValuesOf/);
+  assert.match(indexSrc, /inferTimezoneFromAddress/);
+
+  // Execute real runtime tests against inferTimezoneFromAddress via Node TS strip or direct import
+  const { inferTimezoneFromAddress, COMMON_US_TIMEZONES } = await import('../src/lib/timezone.ts');
+  assert.ok(COMMON_US_TIMEZONES.some((z) => z.value === 'America/Boise'));
+  assert.equal(inferTimezoneFromAddress('123 Main St, Meridian, ID 83642'), 'America/Boise');
+  assert.equal(inferTimezoneFromAddress('456 Elm Ave, Boise, ID'), 'America/Boise');
+  assert.equal(inferTimezoneFromAddress('12345 Sunset Blvd, Los Angeles, CA 90028'), 'America/Los_Angeles');
+  assert.equal(inferTimezoneFromAddress('789 Broadway, New York, NY'), 'America/New_York');
+  assert.equal(inferTimezoneFromAddress('100 Central Ave, Phoenix, AZ 85004'), 'America/Phoenix');
+  assert.equal(inferTimezoneFromAddress('Austin, Texas'), 'America/Chicago');
+  assert.equal(inferTimezoneFromAddress('Denver, Colorado'), 'America/Denver');
+  assert.equal(inferTimezoneFromAddress('Anchorage, AK'), 'America/Anchorage');
+  assert.equal(inferTimezoneFromAddress('Honolulu, HI'), 'Pacific/Honolulu');
+  assert.equal(inferTimezoneFromAddress('100 Main St in Oak Park'), null);
+});
