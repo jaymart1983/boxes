@@ -79,13 +79,17 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux, authSvc *auth.Service) {
 	// Media, chunked resumable uploads, AI analysis progress & binary streaming
 	mux.Handle("GET /api/media", reqAuth(s.handleListMedia))
 	mux.Handle("GET /api/media/progress", reqAuth(s.handleMediaProgress))
+	mux.Handle("GET /api/media/pending-box", reqAuth(s.handleListPendingBoxImports))
 	mux.Handle("POST /api/media/analyze-pending", reqAuth(s.handleAnalyzePending))
 	mux.Handle("POST /api/media/upload", reqAuth(s.handleUploadMedia))
 	mux.Handle("POST /api/media/chunks/init", reqAuth(s.handleChunkInit))
 	mux.Handle("PUT /api/media/chunks/{upload_id}/{chunk_index}", reqAuth(s.handleChunkPut))
 	mux.Handle("POST /api/media/chunks/{upload_id}/complete", reqAuth(s.handleChunkComplete))
 	mux.Handle("DELETE /api/media/chunks/{upload_id}", reqAuth(s.handleChunkCancel))
+	mux.Handle("GET /api/media/{media_id}", reqAuth(s.handleGetMedia))
 	mux.Handle("POST /api/media/{media_id}/analyze", reqAuth(s.handleAnalyzeMedia))
+	mux.Handle("POST /api/media/{media_id}/assign-box", reqAuth(s.handleAssignMediaBox))
+	mux.Handle("POST /api/media/{media_id}/dismiss-pending", reqAuth(s.handleDismissPendingBox))
 	mux.Handle("PATCH /api/media/{media_id}", reqAuth(s.handleUpdateMedia))
 	mux.Handle("DELETE /api/media/{media_id}", reqAuth(s.handleDeleteMedia))
 	mux.Handle("GET /api/media/{media_id}/file", reqAuth(s.handleServeMedia("rel_path")))
@@ -751,11 +755,7 @@ func (s *Service) handleSnapDisposition(w http.ResponseWriter, r *http.Request) 
 		fname = "snap.jpg"
 	}
 	ctype := strings.ToLower(header.Header.Get("Content-Type"))
-	isVideo := isVideoUpload(ctype, fname)
-	kind := "photo"
-	if isVideo {
-		kind = "video"
-	}
+	kind := detectMediaKind(ctype, fname)
 	capText := notes
 	if capText == "" {
 		capText = label
@@ -965,11 +965,130 @@ func (s *Service) handleListMedia(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"media": list})
 }
 
+func (s *Service) handleGetMedia(w http.ResponseWriter, r *http.Request) {
+	mediaID, err := strconv.ParseInt(r.PathValue("media_id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "Invalid media id.")
+		return
+	}
+	m, err := s.GetMediaByID(r.Context(), mediaID)
+	if errors.Is(err, ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "Media not found.")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"media": m})
+}
+
+func (s *Service) handleListPendingBoxImports(w http.ResponseWriter, r *http.Request) {
+	limit := parseQueryInt(r.URL.Query().Get("limit"), 50)
+	items, err := s.ListPendingBoxImports(r.Context(), limit)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"count": len(items), "items": items})
+}
+
+func (s *Service) handleAssignMediaBox(w http.ResponseWriter, r *http.Request) {
+	u, _ := auth.UserFromContext(r.Context())
+	mediaID, err := strconv.ParseInt(r.PathValue("media_id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "Invalid media id.")
+		return
+	}
+	var rawBody struct {
+		Mode         string             `json:"mode"`
+		BoxID        *int64             `json:"box_id"`
+		BoxRef       string             `json:"box_ref"`
+		BoxNumber    *int               `json:"box_number"`
+		Title        string             `json:"title"`
+		CategoryRoom string             `json:"category_room"`
+		Status       string             `json:"status"`
+		LocationID   *int64             `json:"location_id"`
+		LocationName string             `json:"location_name"`
+		PositionHint string             `json:"position_hint"`
+		Notes        string             `json:"notes"`
+		IsFragile    bool               `json:"is_fragile"`
+		IsPriority   bool               `json:"is_priority"`
+		Items        *[]NewBoxItemInput `json:"items"`
+	}
+	if err := decodeJSON(r, &rawBody); err != nil {
+		writeErr(w, http.StatusBadRequest, "Invalid JSON payload.")
+		return
+	}
+	in := AssignMediaBoxInput{
+		Mode:         rawBody.Mode,
+		BoxID:        rawBody.BoxID,
+		BoxRef:       rawBody.BoxRef,
+		BoxNumber:    rawBody.BoxNumber,
+		Title:        rawBody.Title,
+		CategoryRoom: rawBody.CategoryRoom,
+		Status:       rawBody.Status,
+		LocationID:   rawBody.LocationID,
+		LocationName: rawBody.LocationName,
+		PositionHint: rawBody.PositionHint,
+		Notes:        rawBody.Notes,
+		IsFragile:    rawBody.IsFragile,
+		IsPriority:   rawBody.IsPriority,
+		AuthUserID:   u.ID,
+	}
+	if rawBody.Items != nil {
+		in.Items = *rawBody.Items
+		in.ItemsSet = true
+	}
+
+	media, boxDetail, added, err := s.AssignMediaToBox(r.Context(), mediaID, in)
+	if errors.Is(err, ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "Media or target box not found.")
+		return
+	}
+	if errors.Is(err, ErrConflict) {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
+	if errors.Is(err, ErrBadInput) {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"media":       media,
+		"box":         boxDetail,
+		"added_items": added,
+	})
+}
+
+func (s *Service) handleDismissPendingBox(w http.ResponseWriter, r *http.Request) {
+	mediaID, err := strconv.ParseInt(r.PathValue("media_id"), 10, 64)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "Invalid media id.")
+		return
+	}
+	m, err := s.DismissPendingBoxImport(r.Context(), mediaID)
+	if errors.Is(err, ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "Media not found.")
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"media": m})
+}
+
 func (s *Service) handleMediaProgress(w http.ResponseWriter, r *http.Request) {
 	limit := parseQueryInt(r.URL.Query().Get("limit"), 60)
 	statusFilter := strings.TrimSpace(r.URL.Query().Get("ai_status"))
 
-	counts := map[string]int{"queued": 0, "processing": 0, "done": 0, "error": 0, "none": 0}
+	counts := map[string]int{"queued": 0, "processing": 0, "needs_box_assignment": 0, "done": 0, "error": 0, "none": 0}
+	totalCount := 0
 	cRows, err := s.Pool.Query(r.Context(), `SELECT ai_status, count(*) FROM media_asset GROUP BY ai_status`)
 	if err == nil {
 		for cRows.Next() {
@@ -977,6 +1096,7 @@ func (s *Service) handleMediaProgress(w http.ResponseWriter, r *http.Request) {
 			var cnt int
 			if cRows.Scan(&st, &cnt) == nil {
 				counts[st] = cnt
+				totalCount += cnt
 			}
 		}
 		cRows.Close()
@@ -999,7 +1119,14 @@ func (s *Service) handleMediaProgress(w http.ResponseWriter, r *http.Request) {
 	} else {
 		rows, err = s.Pool.Query(r.Context(), `
 			SELECT `+mediaSelectCols+` FROM media_asset
-			ORDER BY CASE ai_status WHEN 'processing' THEN 0 WHEN 'queued' THEN 1 WHEN 'error' THEN 2 WHEN 'none' THEN 3 ELSE 4 END, created_at DESC, id DESC
+			ORDER BY CASE ai_status
+				WHEN 'processing' THEN 0
+				WHEN 'queued' THEN 1
+				WHEN 'needs_box_assignment' THEN 2
+				WHEN 'error' THEN 3
+				WHEN 'none' THEN 4
+				ELSE 5
+			END, created_at DESC, id DESC
 			LIMIT $1
 		`, limit)
 	}
@@ -1025,12 +1152,15 @@ func (s *Service) handleMediaProgress(w http.ResponseWriter, r *http.Request) {
 		"ai_auto_analyze": s.Opts.AIAutoAnalyze,
 		"ai_model":        s.Opts.GeminiModel,
 		"counts": map[string]int{
-			"active":     counts["queued"] + counts["processing"],
-			"queued":     counts["queued"],
-			"processing": counts["processing"],
-			"done":       counts["done"],
-			"error":      counts["error"],
-			"none":       counts["none"],
+			"active":               counts["queued"] + counts["processing"],
+			"queued":               counts["queued"],
+			"processing":           counts["processing"],
+			"needs_box_assignment": counts["needs_box_assignment"],
+			"done":                 counts["done"],
+			"error":                counts["error"],
+			"none":                 counts["none"],
+			"pending":              counts["none"],
+			"total":                totalCount,
 		},
 		"items": items,
 	})
@@ -1066,7 +1196,7 @@ func (s *Service) handleAnalyzePending(w http.ResponseWriter, r *http.Request) {
 			queued++
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"queued": queued, "media_ids": ids})
+	writeJSON(w, http.StatusOK, map[string]any{"queued": queued, "queued_count": queued, "media_ids": ids})
 }
 
 func (s *Service) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
@@ -1095,7 +1225,15 @@ func (s *Service) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		scope = "inbox"
 	}
 	var boxID *int64
-	if ref := strings.TrimSpace(r.FormValue("box_ref")); ref != "" {
+	if rawBoxID := parseQueryInt64Ptr(r.FormValue("box_id")); rawBoxID != nil {
+		var verifiedID int64
+		if err := s.Pool.QueryRow(r.Context(), `SELECT id FROM box WHERE id = $1`, *rawBoxID).Scan(&verifiedID); err != nil {
+			writeErr(w, http.StatusNotFound, "Target box not found.")
+			return
+		}
+		boxID = &verifiedID
+		scope = "box"
+	} else if ref := strings.TrimSpace(r.FormValue("box_ref")); ref != "" {
 		id, err := s.ResolveBoxID(r.Context(), ref)
 		if err != nil {
 			writeErr(w, http.StatusNotFound, "Target box not found.")
@@ -1113,10 +1251,7 @@ func (s *Service) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		fname = "upload.jpg"
 	}
 	ctype := strings.ToLower(header.Header.Get("Content-Type"))
-	kind := "photo"
-	if isVideoUpload(ctype, fname) {
-		kind = "video"
-	}
+	kind := detectMediaKind(ctype, fname)
 	saved, err := s.StoreLocalMediaBytes(r.Context(), raw, StoreMediaInput{
 		Filename:      fname,
 		MIMEType:      ctype,
@@ -1136,8 +1271,19 @@ func (s *Service) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	autoRaw := strings.ToLower(strings.TrimSpace(r.FormValue("auto_analyze")))
 	autoWanted := autoRaw != "false" && autoRaw != "0" && autoRaw != "no"
-	if autoWanted && s.Opts.AIEnabled() && s.Opts.AIAutoAnalyze && s.Analyzer.Enqueue(r.Context(), saved.ID, u.ID) {
-		saved.AIStatus = "queued"
+	syncRaw := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("sync")))
+	if syncRaw == "" {
+		syncRaw = strings.ToLower(strings.TrimSpace(r.FormValue("sync")))
+	}
+	syncWanted := syncRaw == "true" || syncRaw == "1"
+	if autoWanted && s.Opts.AIEnabled() && s.Opts.AIAutoAnalyze {
+		if syncWanted {
+			if analyzed, err := s.Analyzer.AnalyzeMedia(r.Context(), saved.ID, u.ID); err == nil && analyzed != nil {
+				saved = analyzed
+			}
+		} else if s.Analyzer.Enqueue(r.Context(), saved.ID, u.ID) {
+			saved.AIStatus = "queued"
+		}
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"media": saved})
 }
@@ -1188,6 +1334,7 @@ func (s *Service) handleChunkInit(w http.ResponseWriter, r *http.Request) {
 		TotalSize     int64  `json:"total_size"`
 		ChunkSize     int64  `json:"chunk_size"`
 		Scope         string `json:"scope"`
+		BoxID         *int64 `json:"box_id"`
 		BoxRef        string `json:"box_ref"`
 		LocationID    *int64 `json:"location_id"`
 		Disposition   string `json:"disposition"`
@@ -1227,7 +1374,15 @@ func (s *Service) handleChunkInit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var boxID *int64
-	if strings.TrimSpace(body.BoxRef) != "" {
+	if body.BoxID != nil {
+		var verifiedID int64
+		if err := s.Pool.QueryRow(r.Context(), `SELECT id FROM box WHERE id = $1`, *body.BoxID).Scan(&verifiedID); err != nil {
+			writeErr(w, http.StatusNotFound, "Target box not found.")
+			return
+		}
+		boxID = &verifiedID
+		scope = "box"
+	} else if strings.TrimSpace(body.BoxRef) != "" {
 		id, err := s.ResolveBoxID(r.Context(), body.BoxRef)
 		if err != nil {
 			writeErr(w, http.StatusNotFound, "Target box not found.")
@@ -1411,11 +1566,7 @@ func (s *Service) handleChunkComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	isVideo := isVideoUpload(meta.MIMEType, meta.Filename)
-	kind := "photo"
-	if isVideo {
-		kind = "video"
-	}
+	kind := detectMediaKind(meta.MIMEType, meta.Filename)
 	scope := meta.Scope
 	dispID := meta.DispositionID
 	caption := meta.Caption
@@ -1743,9 +1894,12 @@ func (s *Service) processTicketUpload(w http.ResponseWriter, r *http.Request, ra
 		fname = expectedFname
 	}
 	if fname == "" {
-		if kind == "video" {
+		switch kind {
+		case "video":
 			fname = "upload.mp4"
-		} else {
+		case "audio":
+			fname = "upload.webm"
+		default:
 			fname = "upload.jpg"
 		}
 	}
@@ -1779,17 +1933,31 @@ func (s *Service) processTicketUpload(w http.ResponseWriter, r *http.Request, ra
 
 // --- Helpers ---
 
-func isVideoUpload(ctype, fname string) bool {
-	c := strings.ToLower(ctype)
+// detectMediaKind classifies an uploaded file as "audio", "video", or "photo".
+// Audio MIME types are checked before extension matching so browser-recorded
+// `audio/webm` clips named `*.webm` are always classified as audio.
+func detectMediaKind(ctype, fname string) string {
+	c := strings.ToLower(strings.TrimSpace(ctype))
+	if base, _, ok := strings.Cut(c, ";"); ok {
+		c = strings.TrimSpace(base)
+	}
+	if strings.HasPrefix(c, "audio/") {
+		return "audio"
+	}
 	if strings.HasPrefix(c, "video/") {
-		return true
+		return "video"
+	}
+	if strings.HasPrefix(c, "image/") {
+		return "photo"
 	}
 	ext := strings.ToLower(filepath.Ext(fname))
 	switch ext {
+	case ".mp3", ".m4a", ".wav", ".ogg", ".oga", ".opus", ".aac", ".flac", ".amr", ".3gp":
+		return "audio"
 	case ".mp4", ".mov", ".webm", ".m4v", ".mkv":
-		return true
+		return "video"
 	}
-	return false
+	return "photo"
 }
 
 func decodeJSON(r *http.Request, dst any) error {

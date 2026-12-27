@@ -710,3 +710,484 @@ func TestProfileAvatarAndDefaultRole(t *testing.T) {
 		t.Fatalf("expected 303 / on authenticated duplicate callback, got %d loc=%q", recAuthCB.Code, recAuthCB.Header().Get("Location"))
 	}
 }
+
+func TestAudioMIMENormalizationAndDetection(t *testing.T) {
+	kindCases := []struct {
+		ctype string
+		fname string
+		want  string
+	}{
+		{"audio/webm;codecs=opus", "voice-note.webm", "audio"},
+		{"audio/webm", "clip.webm", "audio"},
+		{"audio/mp4", "memo.m4a", "audio"},
+		{"audio/x-m4a", "recording.m4a", "audio"},
+		{"audio/mpeg", "note.mp3", "audio"},
+		{"audio/wav", "clip.wav", "audio"},
+		{"audio/ogg;codecs=opus", "note.ogg", "audio"},
+		{"application/octet-stream", "shared-voice.m4a", "audio"},
+		{"video/webm", "walkthrough.webm", "video"},
+		{"video/mp4", "box.mp4", "video"},
+		{"image/jpeg", "box.jpg", "photo"},
+	}
+	for _, tc := range kindCases {
+		if got := detectMediaKind(tc.ctype, tc.fname); got != tc.want {
+			t.Fatalf("detectMediaKind(%q, %q) = %q, want %q", tc.ctype, tc.fname, got, tc.want)
+		}
+	}
+
+	mimeCases := []struct {
+		raw      string
+		fname    string
+		wantMIME string
+		wantExt  string
+	}{
+		{"audio/webm;codecs=opus", "rec.webm", "audio/webm", "webm"},
+		{"audio/x-m4a", "voice.m4a", "audio/mp4", "m4a"},
+		{"audio/mp3", "note.mp3", "audio/mpeg", "mp3"},
+		{"audio/x-wav", "clip.wav", "audio/wav", "wav"},
+		{"audio/ogg;codecs=opus", "voice.ogg", "audio/ogg", "ogg"},
+	}
+	for _, tc := range mimeCases {
+		gotMIME, gotExt := NormalizeAudioMIME(tc.raw, tc.fname)
+		if gotMIME != tc.wantMIME || gotExt != tc.wantExt {
+			t.Fatalf("NormalizeAudioMIME(%q, %q) = (%q, %q), want (%q, %q)", tc.raw, tc.fname, gotMIME, gotExt, tc.wantMIME, tc.wantExt)
+		}
+	}
+}
+
+func TestProcessAudioFile(t *testing.T) {
+	st, err := NewMediaStorage(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := os.CreateTemp(t.TempDir(), "voice-*.m4a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("fake-m4a-audio-bytes-for-storage-test")
+	if _, err := tmp.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	_ = tmp.Close()
+
+	proc, err := ProcessAudioFile(context.Background(), st, tmp.Name(), "audio/x-m4a", "voice.m4a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proc.MIMEType != "audio/mp4" || proc.ByteSize != int64(len(payload)) || !strings.HasSuffix(proc.RelPath, ".m4a") {
+		t.Fatalf("unexpected ProcessedAudio: %+v", proc)
+	}
+	full, err := st.ResolveRel(proc.RelPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(full)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("stored audio mismatch: err=%v got=%q", err, string(got))
+	}
+}
+
+func TestPostgresDirectBoxAudioAndPendingImport(t *testing.T) {
+	dsn := strings.TrimSpace(os.Getenv("TEST_DATABASE_URL"))
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL not set; skipping Postgres direct/audio/pending integration test")
+	}
+	ctx := context.Background()
+	pool, err := db.Open(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	var mockGeminiJSON string
+	var lastSeenMIME string
+	geminiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Contents []struct {
+				Parts []struct {
+					InlineData *struct {
+						MIMEType string `json:"mimeType"`
+						Data     string `json:"data"`
+					} `json:"inlineData"`
+				} `json:"parts"`
+			} `json:"contents"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if len(req.Contents) > 0 && len(req.Contents[0].Parts) > 0 && req.Contents[0].Parts[0].InlineData != nil {
+			lastSeenMIME = req.Contents[0].Parts[0].InlineData.MIMEType
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"candidates": []map[string]any{
+				{
+					"content": map[string]any{
+						"parts": []map[string]any{
+							{"text": mockGeminiJSON},
+						},
+					},
+				},
+			},
+		})
+	}))
+	defer geminiSrv.Close()
+
+	cfg, err := config.Load(func(k string) (string, bool) {
+		m := map[string]string{
+			"APP_SLUG":          "boxes",
+			"APP_NAME":          "Boxes",
+			"APP_PUBLIC_ORIGIN": "http://127.0.0.1:8080",
+			"APP_SESSION_KEY":   strings.Repeat("z", 32),
+			"AUTH_DEV_LOGIN":    "1",
+			"DATABASE_URL":      dsn,
+		}
+		v, ok := m[k]
+		return v, ok
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage, err := NewMediaStorage(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	domSvc := NewService(pool, cfg, Options{
+		MaxUploadBytes: 64 << 20,
+		GeminiAPIKey:   "test-gemini-key",
+		GeminiModel:    "gemini-test",
+		AIAutoAnalyze:  true,
+	}, storage)
+	domSvc.Analyzer.SetAPIBase(geminiSrv.URL)
+	defer domSvc.Close()
+
+	authStore := auth.NewPostgresStore(pool)
+	authSvc := auth.NewService(cfg, authStore, nil)
+	mux := http.NewServeMux()
+	authSvc.RegisterRoutes(mux)
+	domSvc.RegisterRoutes(mux, authSvc)
+
+	handler := server.NewHandler(server.Options{
+		Config:          cfg,
+		Mux:             mux,
+		ExtraCSRFExempt: []string{"/api/uploads/t/"},
+	})
+
+	// Dev login
+	recLogin := httptest.NewRecorder()
+	handler.ServeHTTP(recLogin, httptest.NewRequest(http.MethodPost, "/auth/dev/login", strings.NewReader(`{"email":"audio-tester@localhost"}`)))
+	if recLogin.Code != http.StatusOK {
+		t.Fatalf("dev login failed: %d %s", recLogin.Code, recLogin.Body.String())
+	}
+	cookies := recLogin.Result().Cookies()
+
+	doJSON := func(method, path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "http://127.0.0.1:8080"+path, strings.NewReader(body))
+		req.Host = "127.0.0.1:8080"
+		req.Header.Set("Origin", "http://127.0.0.1:8080")
+		req.Header.Set("Content-Type", "application/json")
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	uploadMultipart := func(path, filename, contentType string, fileBytes []byte, fields map[string]string) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		for k, v := range fields {
+			_ = mw.WriteField(k, v)
+		}
+		hdr := make(map[string][]string)
+		hdr["Content-Disposition"] = []string{`form-data; name="file"; filename="` + filename + `"`}
+		hdr["Content-Type"] = []string{contentType}
+		part, err := mw.CreatePart(hdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := part.Write(fileBytes); err != nil {
+			t.Fatal(err)
+		}
+		_ = mw.Close()
+
+		req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080"+path, &buf)
+		req.Host = "127.0.0.1:8080"
+		req.Header.Set("Origin", "http://127.0.0.1:8080")
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		for _, c := range cookies {
+			req.AddCookie(c)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	countBoxes := func() int {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM box`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Create target existing box #911
+	recBox := doJSON(http.MethodPost, "/api/boxes", `{"box_number":911,"title":"Kitchen Appliances","category_room":"Kitchen"}`)
+	if recBox.Code != http.StatusCreated {
+		t.Fatalf("create box #911 failed: %d %s", recBox.Code, recBox.Body.String())
+	}
+	var box911 BoxDetail
+	_ = json.Unmarshal(recBox.Body.Bytes(), &box911)
+	var createdMediaIDs []int64
+	var createdBoxIDs = []int64{box911.ID}
+	defer func() {
+		for _, mid := range createdMediaIDs {
+			_ = domSvc.DeleteMedia(ctx, mid)
+		}
+		for _, bid := range createdBoxIDs {
+			_, _ = pool.Exec(ctx, `DELETE FROM box WHERE id = $1`, bid)
+		}
+	}()
+
+	boxesBefore := countBoxes()
+
+	// 1. Direct audio import into existing box_id (bypasses box guessing, zero duplicate box created)
+	mockGeminiJSON = `{
+		"detected_scope": "box",
+		"box_number": null,
+		"box_title": "Different AI Title That Must Not Overwrite",
+		"category_room": "Kitchen",
+		"caption": "Spoken list of kitchen appliances",
+		"transcript": "Putting the stand mixer and two immersion blenders in here.",
+		"items": [
+			{"name": "Stand mixer", "quantity": 1, "color_details": "red", "category": "appliances", "notes": ""},
+			{"name": "Immersion blender", "quantity": 2, "color_details": "steel", "category": "appliances", "notes": ""}
+		]
+	}`
+	audioBytes := []byte("OggS-or-webm-mock-audio-payload")
+	recDirect := uploadMultipart("/api/media/upload?sync=1", "voice-note.webm", "audio/webm;codecs=opus", audioBytes, map[string]string{
+		"box_id": strings.TrimSpace(jsonInt64(box911.ID)),
+	})
+	if recDirect.Code != http.StatusCreated {
+		t.Fatalf("direct audio upload failed: %d %s", recDirect.Code, recDirect.Body.String())
+	}
+	var directResp struct {
+		Media MediaAsset `json:"media"`
+	}
+	_ = json.Unmarshal(recDirect.Body.Bytes(), &directResp)
+	createdMediaIDs = append(createdMediaIDs, directResp.Media.ID)
+
+	if directResp.Media.MediaKind != "audio" || directResp.Media.MIMEType != "audio/webm" {
+		t.Fatalf("expected audio/webm media, got %+v", directResp.Media)
+	}
+	if lastSeenMIME != "audio/webm" {
+		t.Fatalf("expected Gemini inlineData mimeType audio/webm, got %q", lastSeenMIME)
+	}
+	if directResp.Media.BoxID == nil || *directResp.Media.BoxID != box911.ID || directResp.Media.AIStatus != "done" {
+		t.Fatalf("expected direct box attach done on box %d, got box_id=%v status=%q", box911.ID, directResp.Media.BoxID, directResp.Media.AIStatus)
+	}
+	if gotCount := countBoxes(); gotCount != boxesBefore {
+		t.Fatalf("direct add-to-box must NOT create duplicate box: before=%d after=%d", boxesBefore, gotCount)
+	}
+
+	// Verify items landed in box #911 and original title preserved
+	det911, err := domSvc.GetBoxDetail(ctx, box911.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if det911.Title != "Kitchen Appliances" || len(det911.Items) != 2 {
+		t.Fatalf("expected preserved title & 2 items on box #911, got title=%q items=%+v", det911.Title, det911.Items)
+	}
+
+	// Verify binary audio streaming works
+	reqFile := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:8080"+*directResp.Media.FileURL, nil)
+	for _, c := range cookies {
+		reqFile.AddCookie(c)
+	}
+	recFile := httptest.NewRecorder()
+	handler.ServeHTTP(recFile, reqFile)
+	if recFile.Code != http.StatusOK || recFile.Header().Get("Content-Type") != "audio/webm" || !bytes.Equal(recFile.Body.Bytes(), audioBytes) {
+		t.Fatalf("serve audio failed: code=%d ct=%q body=%q", recFile.Code, recFile.Header().Get("Content-Type"), recFile.Body.String())
+	}
+
+	// 2. Audio MIME acceptance check across m4a, mp3, wav, ogg (auto_analyze=false)
+	for _, tc := range []struct {
+		fname    string
+		ct       string
+		wantMIME string
+	}{
+		{"memo.m4a", "audio/x-m4a", "audio/mp4"},
+		{"memo.mp3", "audio/mpeg", "audio/mpeg"},
+		{"memo.wav", "audio/wav", "audio/wav"},
+		{"memo.ogg", "audio/ogg", "audio/ogg"},
+	} {
+		rec := uploadMultipart("/api/media/upload", tc.fname, tc.ct, []byte("mock-audio-data-"+tc.fname), map[string]string{
+			"scope":        "inbox",
+			"auto_analyze": "false",
+		})
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("upload %s (%s) failed: %d %s", tc.fname, tc.ct, rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Media MediaAsset `json:"media"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		createdMediaIDs = append(createdMediaIDs, out.Media.ID)
+		if out.Media.MediaKind != "audio" || out.Media.MIMEType != tc.wantMIME {
+			t.Fatalf("upload %s got kind=%q mime=%q, want audio / %q", tc.fname, out.Media.MediaKind, out.Media.MIMEType, tc.wantMIME)
+		}
+	}
+
+	// 3. Unknown-box audio import -> lands in needs_box_assignment (NO box auto-created!)
+	mockGeminiJSON = `{
+		"detected_scope": "box",
+		"box_number": null,
+		"box_title": "Winter Gear",
+		"category_room": "Hall Closet",
+		"location_name": "Garage Shelf",
+		"is_fragile": false,
+		"is_priority": true,
+		"caption": "Winter coats and scarves",
+		"transcript": "Two wool scarves and a navy winter parka.",
+		"items": [
+			{"name": "Winter parka", "quantity": 1, "color_details": "navy", "category": "clothing", "notes": ""},
+			{"name": "Wool scarf", "quantity": 2, "color_details": "plaid", "category": "clothing", "notes": ""}
+		]
+	}`
+	recUnknown := uploadMultipart("/api/media/upload?sync=1", "closet-memo.m4a", "audio/mp4", []byte("mock-m4a-winter"), map[string]string{
+		"scope": "inbox",
+	})
+	if recUnknown.Code != http.StatusCreated {
+		t.Fatalf("unknown-box upload failed: %d %s", recUnknown.Code, recUnknown.Body.String())
+	}
+	var unkResp struct {
+		Media MediaAsset `json:"media"`
+	}
+	_ = json.Unmarshal(recUnknown.Body.Bytes(), &unkResp)
+	createdMediaIDs = append(createdMediaIDs, unkResp.Media.ID)
+
+	if unkResp.Media.AIStatus != "needs_box_assignment" || unkResp.Media.BoxID != nil {
+		t.Fatalf("expected needs_box_assignment with nil box_id, got status=%q box_id=%v", unkResp.Media.AIStatus, unkResp.Media.BoxID)
+	}
+	if unkResp.Media.AIPendingImport == nil || len(unkResp.Media.AIPendingImport.Items) != 2 || unkResp.Media.AIPendingImport.SuggestedTitle != "Winter Gear" {
+		t.Fatalf("expected persisted pending import payload, got %+v", unkResp.Media.AIPendingImport)
+	}
+	if gotCount := countBoxes(); gotCount != boxesBefore {
+		t.Fatalf("unknown-box import must NOT auto-create box: before=%d after=%d", boxesBefore, gotCount)
+	}
+
+	// Verify pending-box endpoint lists it
+	recPending := doJSON(http.MethodGet, "/api/media/pending-box", "")
+	if recPending.Code != http.StatusOK || !strings.Contains(recPending.Body.String(), "Winter parka") {
+		t.Fatalf("GET /api/media/pending-box failed: %d %s", recPending.Code, recPending.Body.String())
+	}
+
+	// 4. Resolve pending import to EXISTING box #911
+	recAssignExist := doJSON(http.MethodPost, "/api/media/"+jsonInt64(unkResp.Media.ID)+"/assign-box", `{"mode":"existing","box_id":`+jsonInt64(box911.ID)+`}`)
+	if recAssignExist.Code != http.StatusOK {
+		t.Fatalf("assign to existing box failed: %d %s", recAssignExist.Code, recAssignExist.Body.String())
+	}
+	var assignExistOut struct {
+		Media      MediaAsset `json:"media"`
+		Box        BoxDetail  `json:"box"`
+		AddedItems []BoxItem  `json:"added_items"`
+	}
+	_ = json.Unmarshal(recAssignExist.Body.Bytes(), &assignExistOut)
+	if assignExistOut.Media.AIStatus != "done" || assignExistOut.Media.BoxID == nil || *assignExistOut.Media.BoxID != box911.ID || assignExistOut.Media.AIPendingImport != nil {
+		t.Fatalf("expected resolved media attached to box #911, got %+v", assignExistOut.Media)
+	}
+	if len(assignExistOut.AddedItems) != 2 || len(assignExistOut.Box.Items) != 4 {
+		t.Fatalf("expected 2 added items (4 total on box #911), got added=%d total=%d", len(assignExistOut.AddedItems), len(assignExistOut.Box.Items))
+	}
+	if gotCount := countBoxes(); gotCount != boxesBefore {
+		t.Fatalf("assigning to existing box must not create a new box: before=%d after=%d", boxesBefore, gotCount)
+	}
+
+	// 5. Unknown-box photo import -> resolve by CREATING a new box with edited fields
+	mockGeminiJSON = `{
+		"detected_scope": "box",
+		"box_number": null,
+		"box_title": "Holiday Lights",
+		"category_room": "Attic",
+		"caption": "Holiday decorations photo",
+		"items": [
+			{"name": "String lights", "quantity": 3, "color_details": "warm white", "category": "decor", "notes": ""}
+		]
+	}`
+	recUnknown2 := uploadMultipart("/api/media/upload?sync=1", "holiday.jpg", "image/jpeg", makeTestJPEG(t, 400, 300, color.RGBA{R: 120, G: 40, B: 40, A: 255}), map[string]string{
+		"scope": "inbox",
+	})
+	if recUnknown2.Code != http.StatusCreated {
+		t.Fatalf("second unknown-box upload failed: %d %s", recUnknown2.Code, recUnknown2.Body.String())
+	}
+	var unk2Resp struct {
+		Media MediaAsset `json:"media"`
+	}
+	_ = json.Unmarshal(recUnknown2.Body.Bytes(), &unk2Resp)
+	createdMediaIDs = append(createdMediaIDs, unk2Resp.Media.ID)
+	if unk2Resp.Media.AIStatus != "needs_box_assignment" {
+		t.Fatalf("expected needs_box_assignment for photo, got %q", unk2Resp.Media.AIStatus)
+	}
+
+	recAssignNew := doJSON(http.MethodPost, "/api/media/"+jsonInt64(unk2Resp.Media.ID)+"/assign-box", `{
+		"mode": "new",
+		"title": "Edited Holiday Decor",
+		"category_room": "Attic",
+		"is_fragile": true,
+		"items": [
+			{"name": "String lights", "quantity": 4, "color_details": "warm white", "category": "decor", "notes": ""}
+		]
+	}`)
+	if recAssignNew.Code != http.StatusOK {
+		t.Fatalf("assign to new box failed: %d %s", recAssignNew.Code, recAssignNew.Body.String())
+	}
+	var assignNewOut struct {
+		Media      MediaAsset `json:"media"`
+		Box        BoxDetail  `json:"box"`
+		AddedItems []BoxItem  `json:"added_items"`
+	}
+	_ = json.Unmarshal(recAssignNew.Body.Bytes(), &assignNewOut)
+	createdBoxIDs = append(createdBoxIDs, assignNewOut.Box.ID)
+
+	if assignNewOut.Box.Title != "Edited Holiday Decor" || !assignNewOut.Box.IsFragile || len(assignNewOut.Box.Items) != 1 || assignNewOut.Box.Items[0].Quantity != 4 {
+		t.Fatalf("unexpected newly created box: %+v", assignNewOut.Box)
+	}
+	if assignNewOut.Media.AIStatus != "done" || assignNewOut.Media.BoxID == nil || *assignNewOut.Media.BoxID != assignNewOut.Box.ID {
+		t.Fatalf("expected media attached to newly created box, got %+v", assignNewOut.Media)
+	}
+	if gotCount := countBoxes(); gotCount != boxesBefore+1 {
+		t.Fatalf("expected exactly +1 new box created, before=%d after=%d", boxesBefore, gotCount)
+	}
+
+	// 6. Unassigned audio upload explicitly mentioning existing box #911 -> auto-attaches cleanly without duplicates
+	mockGeminiJSON = `{
+		"detected_scope": "box",
+		"box_number": 911,
+		"caption": "Adding waffle maker to box 911",
+		"transcript": "Adding the Belgian waffle maker to box 911.",
+		"items": [
+			{"name": "Belgian waffle maker", "quantity": 1, "color_details": "silver", "category": "appliances", "notes": ""}
+		]
+	}`
+	recAutoMatch := uploadMultipart("/api/media/upload?sync=1", "box911-note.wav", "audio/wav", []byte("RIFF-mock-wav"), map[string]string{
+		"scope": "inbox",
+	})
+	if recAutoMatch.Code != http.StatusCreated {
+		t.Fatalf("auto-match upload failed: %d %s", recAutoMatch.Code, recAutoMatch.Body.String())
+	}
+	var autoMatchOut struct {
+		Media MediaAsset `json:"media"`
+	}
+	_ = json.Unmarshal(recAutoMatch.Body.Bytes(), &autoMatchOut)
+	createdMediaIDs = append(createdMediaIDs, autoMatchOut.Media.ID)
+	if autoMatchOut.Media.AIStatus != "done" || autoMatchOut.Media.BoxID == nil || *autoMatchOut.Media.BoxID != box911.ID {
+		t.Fatalf("expected auto-match to existing box #911, got status=%q box_id=%v", autoMatchOut.Media.AIStatus, autoMatchOut.Media.BoxID)
+	}
+	if gotCount := countBoxes(); gotCount != boxesBefore+1 {
+		t.Fatalf("auto-match to existing box must not create duplicate box: got %d want %d", gotCount, boxesBefore+1)
+	}
+}
+
+func jsonInt64(v int64) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}

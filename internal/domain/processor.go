@@ -64,6 +64,13 @@ type ProcessedVideo struct {
 	Keyframes   []ExtractedKeyframe
 }
 
+type ProcessedAudio struct {
+	RelPath     string
+	MIMEType    string
+	ByteSize    int64
+	DurationSec *float64
+}
+
 type ContactSheetTile struct {
 	Label string
 	Path  string
@@ -269,6 +276,103 @@ func ProcessVideoFile(ctx context.Context, storage *MediaStorage, srcPath, mimeT
 		Width:       width,
 		Height:      height,
 		Keyframes:   keyframes,
+	}, nil
+}
+
+// NormalizeAudioMIME returns a clean canonical audio MIME type and safe file extension.
+func NormalizeAudioMIME(rawMIME, filename string) (string, string) {
+	c := strings.ToLower(strings.TrimSpace(rawMIME))
+	if base, _, ok := strings.Cut(c, ";"); ok {
+		c = strings.TrimSpace(base)
+	}
+	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(filename)), ".")
+
+	switch c {
+	case "audio/webm":
+		return "audio/webm", "webm"
+	case "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/mp4a-latm":
+		return "audio/mp4", "m4a"
+	case "audio/mpeg", "audio/mp3", "audio/x-mpeg":
+		return "audio/mpeg", "mp3"
+	case "audio/wav", "audio/x-wav", "audio/wave", "audio/vnd.wave":
+		return "audio/wav", "wav"
+	case "audio/ogg", "audio/opus", "audio/vorbis":
+		return "audio/ogg", "ogg"
+	case "audio/aac", "audio/x-aac":
+		return "audio/aac", "aac"
+	case "audio/flac", "audio/x-flac":
+		return "audio/flac", "flac"
+	case "audio/amr":
+		return "audio/amr", "amr"
+	case "audio/3gpp":
+		return "audio/3gpp", "3gp"
+	}
+
+	switch ext {
+	case "webm":
+		return "audio/webm", "webm"
+	case "m4a", "mp4":
+		return "audio/mp4", "m4a"
+	case "mp3":
+		return "audio/mpeg", "mp3"
+	case "wav":
+		return "audio/wav", "wav"
+	case "ogg", "oga", "opus":
+		return "audio/ogg", "ogg"
+	case "aac":
+		return "audio/aac", "aac"
+	case "flac":
+		return "audio/flac", "flac"
+	case "amr":
+		return "audio/amr", "amr"
+	case "3gp":
+		return "audio/3gpp", "3gp"
+	}
+
+	if strings.HasPrefix(c, "audio/") {
+		if ext == "" || len(ext) > 8 || !isAlnum(ext) {
+			ext = "audio"
+		}
+		return c, ext
+	}
+	return "audio/webm", "webm"
+}
+
+// ProcessAudioFile stores an audio clip into MEDIA_DIR and probes its duration when ffprobe is available.
+func ProcessAudioFile(ctx context.Context, storage *MediaStorage, srcPath, mimeType, filename string) (*ProcessedAudio, error) {
+	if err := storage.EnsureDirs(); err != nil {
+		return nil, err
+	}
+	st, err := os.Stat(srcPath)
+	if err != nil {
+		return nil, err
+	}
+	if st.Size() == 0 {
+		return nil, errors.New("empty audio file")
+	}
+
+	cleanMIME, ext := NormalizeAudioMIME(mimeType, filename)
+	origRel, err := storage.NewRelPath("originals", ext)
+	if err != nil {
+		return nil, err
+	}
+	origFull, err := storage.ResolveRel(origRel)
+	if err != nil {
+		return nil, err
+	}
+	if err := copyFile(srcPath, origFull); err != nil {
+		return nil, err
+	}
+	finalStat, err := os.Stat(origFull)
+	if err != nil {
+		return nil, err
+	}
+	duration, _, _ := probeVideo(ctx, origFull)
+	return &ProcessedAudio{
+		RelPath:     origRel,
+		MIMEType:    cleanMIME,
+		ByteSize:    finalStat.Size(),
+		DurationSec: duration,
 	}, nil
 }
 

@@ -1,4 +1,4 @@
-import { apiFetch } from '$lib/api';
+import { apiFetch, type DispositionItem, type MediaAsset } from '$lib/api';
 
 // Keep chunks well below Cloudflare's 100 MB single-request limit and fast to retry on mobile
 export const CHUNK_THRESHOLD_BYTES = 15 * 1024 * 1024;
@@ -17,6 +17,7 @@ export interface UploadProgress {
 export interface UploadMediaOptions {
 	file: File;
 	scope: 'inbox' | 'box' | 'location' | 'disposition';
+	boxId?: number | null;
 	boxRef?: string;
 	locationId?: number | null;
 	disposition?: 'donated' | 'sold' | 'trashed' | 'loose' | 'with_us';
@@ -24,6 +25,11 @@ export interface UploadMediaOptions {
 	visualNotes?: string;
 	autoAnalyze?: boolean;
 	onProgress?: (progress: UploadProgress) => void;
+}
+
+export interface UploadMediaResult {
+	media?: MediaAsset;
+	disposition?: DispositionItem;
 }
 
 export function formatBytes(bytes: number): string {
@@ -62,11 +68,11 @@ async function putChunkWithRetry(
 }
 
 /**
- * Upload a photo or video of any size (up to 1 GB).
+ * Upload a photo, video, or audio clip of any size (up to 1 GB).
  * Files <= 15 MB use a single fast POST; larger files are sliced into 16 MB chunks
  * with automatic retry so they smoothly bypass Cloudflare's 100 MB request cap.
  */
-export async function uploadMediaFile(opts: UploadMediaOptions): Promise<unknown> {
+export async function uploadMediaFile(opts: UploadMediaOptions): Promise<UploadMediaResult> {
 	const { file, scope, onProgress } = opts;
 
 	if (file.size <= CHUNK_THRESHOLD_BYTES) {
@@ -76,22 +82,31 @@ export async function uploadMediaFile(opts: UploadMediaOptions): Promise<unknown
 		if (opts.disposition) {
 			fd.append('disposition', opts.disposition);
 			if (opts.caption?.trim()) fd.append('notes', opts.caption.trim());
-			const res = await apiFetch('/api/dispositions/snap', { method: 'POST', body: fd });
+			const res = await apiFetch<UploadMediaResult>('/api/dispositions/snap', {
+				method: 'POST',
+				body: fd
+			});
 			onProgress?.({ phase: 'processing', loaded: file.size, total: file.size, percent: 100 });
 			return res;
 		}
-		fd.append('scope', scope);
+		fd.append('scope', opts.boxId ? 'box' : scope);
 		fd.append('auto_analyze', opts.autoAnalyze === false ? 'false' : 'true');
-		if (scope === 'box' && opts.boxRef?.trim()) fd.append('box_ref', opts.boxRef.trim());
+		if (opts.boxId) {
+			fd.append('box_id', String(opts.boxId));
+		} else if (scope === 'box' && opts.boxRef?.trim()) {
+			fd.append('box_ref', opts.boxRef.trim());
+		}
 		if (scope === 'location' && opts.locationId) fd.append('location_id', String(opts.locationId));
 		if (opts.caption?.trim()) fd.append('caption', opts.caption.trim());
 		if (opts.visualNotes?.trim()) fd.append('visual_notes', opts.visualNotes.trim());
-		const res = await apiFetch('/api/media/upload', { method: 'POST', body: fd });
+		const res = await apiFetch<UploadMediaResult>('/api/media/upload', { method: 'POST', body: fd });
 		onProgress?.({ phase: 'processing', loaded: file.size, total: file.size, percent: 100 });
 		return res;
 	}
 
-	// Chunked path for large videos (> 15 MB)
+	// Chunked path for large media (> 15 MB)
+	const fallbackMime = file.type || (file.name.match(/\.(mp3|m4a|wav|ogg|aac|flac)$/i) ? 'audio/mp4' : 'video/mp4');
+	const fallbackName = file.name || (fallbackMime.startsWith('audio/') ? 'audio.webm' : 'video.mp4');
 	const initRes = await apiFetch<{
 		upload_id: string;
 		chunk_size: number;
@@ -99,12 +114,13 @@ export async function uploadMediaFile(opts: UploadMediaOptions): Promise<unknown
 	}>('/api/media/chunks/init', {
 		method: 'POST',
 		body: JSON.stringify({
-			filename: file.name || 'video.mp4',
-			mime_type: file.type || 'video/mp4',
+			filename: fallbackName,
+			mime_type: fallbackMime,
 			total_size: file.size,
 			chunk_size: CHUNK_SIZE_BYTES,
-			scope: opts.disposition ? 'disposition' : scope,
-			box_ref: scope === 'box' && opts.boxRef?.trim() ? opts.boxRef.trim() : null,
+			scope: opts.disposition ? 'disposition' : opts.boxId ? 'box' : scope,
+			box_id: opts.boxId ?? null,
+			box_ref: !opts.boxId && scope === 'box' && opts.boxRef?.trim() ? opts.boxRef.trim() : null,
 			location_id: scope === 'location' && opts.locationId ? opts.locationId : null,
 			disposition: opts.disposition ?? null,
 			caption: opts.caption?.trim() ?? '',
@@ -153,9 +169,12 @@ export async function uploadMediaFile(opts: UploadMediaOptions): Promise<unknown
 			totalChunks: total_chunks
 		});
 
-		return await apiFetch(`/api/media/chunks/${encodeURIComponent(upload_id)}/complete`, {
-			method: 'POST'
-		});
+		return await apiFetch<UploadMediaResult>(
+			`/api/media/chunks/${encodeURIComponent(upload_id)}/complete`,
+			{
+				method: 'POST'
+			}
+		);
 	} catch (err) {
 		apiFetch(`/api/media/chunks/${encodeURIComponent(upload_id)}`, { method: 'DELETE' }).catch(
 			() => {}

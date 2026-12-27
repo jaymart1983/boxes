@@ -310,7 +310,7 @@
 
 		{#if searchResults.media.length > 0}
 			<h2 style="font-size:1.05rem; margin:.5rem 0;">
-				Matching Photos / Videos ({searchResults.media.length})
+				Matching Photos / Videos / Audio ({searchResults.media.length})
 			</h2>
 			<div class="grid-3">
 				{#each searchResults.media as m (m.id)}
@@ -322,6 +322,8 @@
 							<span class="badge">{m.media_kind}</span>
 							{#if m.box_number}
 								<span class="badge badge-teal">Box #{m.box_number}</span>
+							{:else if m.ai_status === 'needs_box_assignment'}
+								<span class="badge badge-amber">Needs Box</span>
 							{/if}
 						</div>
 						{#if m.caption || m.visual_notes || m.transcript}
