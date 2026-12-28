@@ -278,3 +278,14 @@ test('ProfileSettingsPanel enforces mobile overflow protection and selectable/au
   assert.equal(inferTimezoneFromAddress('Honolulu, HI'), 'Pacific/Honolulu');
   assert.equal(inferTimezoneFromAddress('100 Main St in Oak Park'), null);
 });
+
+test('PwaInstallBanner hides on desktop viewports (> 768px) via JS matchMedia gate and defensive CSS', () => {
+  const pwaSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'PwaInstallBanner.svelte'), 'utf8');
+
+  assert.match(pwaSrc, /window\.matchMedia\?\.\('\(max-width:\s*768px\)'\)/);
+  assert.match(pwaSrc, /isMobileViewport\s*=\s*\$state\(false\)/);
+  assert.match(pwaSrc, /showAndroidBanner\s*=\s*\$derived\(isMobileViewport\s*&&/);
+  assert.match(pwaSrc, /showIosBanner\s*=\s*\$derived\(isMobileViewport\s*&&/);
+  assert.match(pwaSrc, /data-pwa-install-banner/);
+  assert.match(pwaSrc, /@media\s*\(min-width:\s*769px\)\s*\{[\s\S]*\.pwa-banner,\s*\[data-pwa-install-banner\]\s*\{[\s\S]*display:\s*none\s*!important;/);
+});
