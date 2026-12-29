@@ -29,6 +29,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=vendor -trimpath -ldflag
 
 # Stage 3: minimal non-root runtime with ffmpeg + dbmate + curl (healthcheck)
 FROM ${RUNTIME_IMAGE} AS runtime
+ARG APP_COMMIT=""
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
@@ -47,6 +48,7 @@ RUN mkdir -p /data/media && chown -R 10001:10001 /data /opt/boxes
 USER 10001:10001
 ENV APP_SLUG=boxes \
     APP_NAME=Boxes \
+    APP_COMMIT=${APP_COMMIT} \
     APP_LISTEN_ADDR=:8080 \
     MEDIA_DIR=/data/media
 

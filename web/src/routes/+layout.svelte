@@ -136,6 +136,7 @@
 		profileHref="/settings#profile"
 		accountHref="/settings#account"
 		notificationsHref="/settings#notifications"
+		version={auth.version}
 		showInstallPrompt={true}
 		onLogout={handleLogout}
 	>
