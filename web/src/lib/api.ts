@@ -10,6 +10,12 @@ export interface AuthState {
 	turnstile_enabled: boolean;
 	turnstile_site_key: string;
 	sso_enabled: boolean;
+	public_signup_enabled?: boolean;
+	password_auth_enabled?: boolean;
+	passkey_enabled?: boolean;
+	email_otp_enabled?: boolean;
+	sms_otp_enabled?: boolean;
+	totp_enabled?: boolean;
 	profile_fields?: ProfileFields;
 	ai_enabled?: boolean;
 	ai_auto_analyze?: boolean;
@@ -238,6 +244,12 @@ export async function fetchAuthState(): Promise<AuthState> {
 			turnstile_enabled?: boolean;
 			turnstile_site_key?: string;
 			sso_enabled?: boolean;
+			public_signup_enabled?: boolean;
+			password_auth_enabled?: boolean;
+			passkey_enabled?: boolean;
+			email_otp_enabled?: boolean;
+			sms_otp_enabled?: boolean;
+			totp_enabled?: boolean;
 			profile_fields?: ProfileFields;
 			version?: string;
 			user?: AuthUser | null;
@@ -259,6 +271,12 @@ export async function fetchAuthState(): Promise<AuthState> {
 		turnstile_enabled: Boolean(me.turnstile_enabled),
 		turnstile_site_key: me.turnstile_site_key ?? '',
 		sso_enabled: Boolean(me.sso_enabled),
+		public_signup_enabled: Boolean(me.public_signup_enabled),
+		password_auth_enabled: Boolean(me.password_auth_enabled),
+		passkey_enabled: Boolean(me.passkey_enabled),
+		email_otp_enabled: Boolean(me.email_otp_enabled),
+		sms_otp_enabled: Boolean(me.sms_otp_enabled),
+		totp_enabled: Boolean(me.totp_enabled),
 		profile_fields: me.profile_fields,
 		ai_enabled: Boolean(caps.ai_enabled),
 		ai_auto_analyze: Boolean(caps.ai_auto_analyze),
