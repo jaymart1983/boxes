@@ -17,6 +17,7 @@ export interface AuthState {
 	public_origin: string;
 	app_slug: string;
 	app_name: string;
+	version?: string;
 	user: AuthUser | null;
 }
 
@@ -238,6 +239,7 @@ export async function fetchAuthState(): Promise<AuthState> {
 			turnstile_site_key?: string;
 			sso_enabled?: boolean;
 			profile_fields?: ProfileFields;
+			version?: string;
 			user?: AuthUser | null;
 		}>('/api/me'),
 		apiFetch<{
@@ -264,6 +266,7 @@ export async function fetchAuthState(): Promise<AuthState> {
 		public_origin: caps.public_origin,
 		app_slug: me.app_slug || 'boxes',
 		app_name: me.app_name || caps.app_name || 'Boxes',
+		version: me.version,
 		user: me.user ?? null
 	};
 }

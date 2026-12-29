@@ -289,3 +289,20 @@ test('PwaInstallBanner hides on desktop viewports (> 768px) via JS matchMedia ga
   assert.match(pwaSrc, /data-pwa-install-banner/);
   assert.match(pwaSrc, /@media\s*\(min-width:\s*769px\)\s*\{[\s\S]*\.pwa-banner,\s*\[data-pwa-install-banner\]\s*\{[\s\S]*display:\s*none\s*!important;/);
 });
+
+test('ProfileMenu renders non-interactive version footer with /auth/config discovery and PLATFORM_VERSION fallback', () => {
+  const menuSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'ProfileMenu.svelte'), 'utf8');
+  const shellSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AppShell.svelte'), 'utf8');
+  const apiSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'api.ts'), 'utf8');
+
+  assert.match(apiSrc, /export const PLATFORM_VERSION = 'v0\.10\.4'/);
+  assert.match(apiSrc, /platform_version\?:\s*string/);
+  assert.match(apiSrc, /app_commit\?:\s*string/);
+  assert.match(menuSrc, /version\?:\s*string/);
+  assert.match(menuSrc, /\/auth\/config/);
+  assert.match(menuSrc, /PLATFORM_VERSION/);
+  assert.match(menuSrc, /data-version-footer/);
+  assert.match(menuSrc, /var\(--font-mono\)/);
+  assert.match(shellSrc, /version\?:\s*string/);
+  assert.match(shellSrc, /\{version\}/);
+});
