@@ -123,8 +123,15 @@
 			: ''}
 		devLogin={Boolean(auth?.dev_login_enabled)}
 		turnstileSiteKey={auth?.turnstile_site_key ?? ''}
+		publicSignup={Boolean(auth?.public_signup_enabled)}
+		passwordAuthEnabled={Boolean(auth?.password_auth_enabled)}
+		passkeyEnabled={Boolean(auth?.passkey_enabled)}
+		emailOtpEnabled={Boolean(auth?.email_otp_enabled)}
+		smsOtpEnabled={Boolean(auth?.sms_otp_enabled)}
+		totpEnabled={Boolean(auth?.totp_enabled)}
 		autoFetchAuthConfig={false}
 		onDevSignedIn={loadAuth}
+		onSignedIn={loadAuth}
 	/>
 {:else}
 	<AppShell

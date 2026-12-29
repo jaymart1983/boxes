@@ -1191,3 +1191,107 @@ func jsonInt64(v int64) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+func TestPasskeysAndTOTPEndpoints(t *testing.T) {
+	ssoSigner, err := auth.NewSSOSigner("https://hub.example.com", []byte(strings.Repeat("h", 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ssoJWKSMux := http.NewServeMux()
+	ssoJWKSMux.HandleFunc("GET /.well-known/jwks.json", ssoSigner.HandleJWKS)
+	ssoJWKSSrv := httptest.NewServer(ssoJWKSMux)
+	defer ssoJWKSSrv.Close()
+
+	cfg, err := config.Load(func(k string) (string, bool) {
+		m := map[string]string{
+			"APP_SLUG":                 "boxes",
+			"APP_NAME":                 "Boxes",
+			"APP_PUBLIC_ORIGIN":        "https://boxes.example.com",
+			"APP_SESSION_KEY":          strings.Repeat("v", 32),
+			"GOOGLE_CLIENT_ID":         "google-cid",
+			"GOOGLE_CLIENT_SECRET":     "google-secret",
+			"AUTH_ALLOWED_EMAILS":      "alice@example.com",
+			"AUTH_ADMIN_EMAILS":        "alice@example.com",
+			"AUTH_SSO_TRUSTED_ISSUERS": "https://hub.example.com",
+			"AUTH_PASSKEY_ENABLED":     "true",
+			"AUTH_TOTP_ENABLED":        "true",
+		}
+		v, ok := m[k]
+		return v, ok
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	authStore := auth.NewMemoryStore()
+	authSvc := auth.NewService(cfg, authStore, nil)
+	authSvc.SSOVerifier().SetIssuerJWKSURL("https://hub.example.com", ssoJWKSSrv.URL+"/.well-known/jwks.json")
+
+	mux := http.NewServeMux()
+	authSvc.RegisterRoutes(mux)
+	handler := server.NewHandler(server.Options{Config: cfg, Mux: mux})
+
+	// 1. /auth/config advertises passkey_enabled and totp_enabled.
+	recCfg := httptest.NewRecorder()
+	handler.ServeHTTP(recCfg, httptest.NewRequest(http.MethodGet, "https://boxes.example.com/auth/config", nil))
+	if recCfg.Code != http.StatusOK {
+		t.Fatalf("/auth/config failed: %d", recCfg.Code)
+	}
+	var cfgResp struct {
+		PasskeyEnabled bool `json:"passkey_enabled"`
+		TOTPEnabled    bool `json:"totp_enabled"`
+	}
+	if err := json.Unmarshal(recCfg.Body.Bytes(), &cfgResp); err != nil {
+		t.Fatal(err)
+	}
+	if !cfgResp.PasskeyEnabled || !cfgResp.TOTPEnabled {
+		t.Fatalf("expected passkey_enabled=true and totp_enabled=true, got %+v", cfgResp)
+	}
+
+	// 2. Discoverable passkey login begin works unauthenticated.
+	reqBegin := httptest.NewRequest(http.MethodPost, "https://boxes.example.com/auth/passkey/login/begin", strings.NewReader(`{}`))
+	reqBegin.Host = "boxes.example.com"
+	reqBegin.Header.Set("Origin", "https://boxes.example.com")
+	reqBegin.Header.Set("Content-Type", "application/json")
+	recBegin := httptest.NewRecorder()
+	handler.ServeHTTP(recBegin, reqBegin)
+	if recBegin.Code != http.StatusOK || !strings.Contains(recBegin.Body.String(), "challenge_id") {
+		t.Fatalf("POST /auth/passkey/login/begin failed: %d %s", recBegin.Code, recBegin.Body.String())
+	}
+
+	// 3. Authenticated user can begin TOTP enrollment and inspect /api/me/security.
+	tok, err := ssoSigner.MintHandoffToken("https://boxes.example.com", "sub-alice", "alice@example.com", "Alice", 45*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recHandoff := httptest.NewRecorder()
+	handler.ServeHTTP(recHandoff, httptest.NewRequest(http.MethodGet, "https://boxes.example.com/auth/sso/handoff?token="+url.QueryEscape(tok), nil))
+	var sessCookie *http.Cookie
+	for _, c := range recHandoff.Result().Cookies() {
+		if c.Name == "__Host-boxes_session" {
+			sessCookie = c
+		}
+	}
+	if sessCookie == nil {
+		t.Fatal("missing session cookie")
+	}
+
+	reqTOTP := httptest.NewRequest(http.MethodPost, "https://boxes.example.com/api/me/totp/begin", strings.NewReader(`{}`))
+	reqTOTP.Host = "boxes.example.com"
+	reqTOTP.Header.Set("Origin", "https://boxes.example.com")
+	reqTOTP.Header.Set("Content-Type", "application/json")
+	reqTOTP.AddCookie(sessCookie)
+	recTOTP := httptest.NewRecorder()
+	handler.ServeHTTP(recTOTP, reqTOTP)
+	if recTOTP.Code != http.StatusOK || !strings.Contains(recTOTP.Body.String(), "qr_svg") {
+		t.Fatalf("POST /api/me/totp/begin failed: %d %s", recTOTP.Code, recTOTP.Body.String())
+	}
+
+	reqSec := httptest.NewRequest(http.MethodGet, "https://boxes.example.com/api/me/security", nil)
+	reqSec.AddCookie(sessCookie)
+	recSec := httptest.NewRecorder()
+	handler.ServeHTTP(recSec, reqSec)
+	if recSec.Code != http.StatusOK || !strings.Contains(recSec.Body.String(), `"passkey_available":true`) {
+		t.Fatalf("GET /api/me/security failed: %d %s", recSec.Code, recSec.Body.String())
+	}
+}

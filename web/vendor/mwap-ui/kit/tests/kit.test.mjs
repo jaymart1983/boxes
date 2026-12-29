@@ -295,7 +295,7 @@ test('ProfileMenu renders non-interactive version footer with /auth/config disco
   const shellSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AppShell.svelte'), 'utf8');
   const apiSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'api.ts'), 'utf8');
 
-  assert.match(apiSrc, /export const PLATFORM_VERSION = 'v0\.10\.4'/);
+  assert.match(apiSrc, /export const PLATFORM_VERSION = 'v0\.11\.0'/);
   assert.match(apiSrc, /platform_version\?:\s*string/);
   assert.match(apiSrc, /app_commit\?:\s*string/);
   assert.match(menuSrc, /version\?:\s*string/);
@@ -305,4 +305,66 @@ test('ProfileMenu renders non-interactive version footer with /auth/config disco
   assert.match(menuSrc, /var\(--font-mono\)/);
   assert.match(shellSrc, /version\?:\s*string/);
   assert.match(shellSrc, /\{version\}/);
+});
+
+test('SignInCard supports Passkeys, Email/SMS OTP, TOTP, Invite auto-entry, and avoids pattern interpolation', async () => {
+  const signInSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'SignInCard.svelte'), 'utf8');
+  const apiSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'api.ts'), 'utf8');
+  const indexSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'index.ts'), 'utf8');
+
+  // API config flags + exports
+  for (const flag of ['passkey_enabled?: boolean', 'email_otp_enabled?: boolean', 'sms_otp_enabled?: boolean', 'totp_enabled?: boolean']) {
+    assert.ok(apiSrc.includes(flag), `api.ts missing ${flag}`);
+  }
+  assert.match(indexSrc, /AccountSecurityPanel/);
+  assert.match(indexSrc, /PasskeyCredential/);
+  assert.match(indexSrc, /SecurityOverviewResponse/);
+  assert.match(indexSrc, /base64urlToBuffer/);
+  assert.match(indexSrc, /bufferToBase64url/);
+
+  // Primary Passkey button + Other sign-in methods
+  assert.match(signInSrc, /Sign in with Passkey/);
+  assert.match(signInSrc, /\/auth\/passkey\/login\/begin/);
+  assert.match(signInSrc, /\/auth\/passkey\/login\/finish/);
+  assert.match(signInSrc, /navigator\.credentials\.get/);
+  assert.match(signInSrc, /Other sign-in methods/);
+  assert.match(signInSrc, /\/auth\/otp\/email\/start/);
+  assert.match(signInSrc, /\/auth\/otp\/email\/verify/);
+  assert.match(signInSrc, /\/auth\/otp\/sms\/start/);
+  assert.match(signInSrc, /\/auth\/otp\/sms\/verify/);
+  assert.match(signInSrc, /\/auth\/totp\/login/);
+  assert.match(signInSrc, /action === 'invite'/);
+  assert.match(signInSrc, /Accept Invite & Sign In/);
+  assert.doesNotMatch(signInSrc, /pattern="[^"]*\{/);
+
+  // Runtime round-trip test for base64url <-> ArrayBuffer helpers
+  const { base64urlToBuffer, bufferToBase64url } = await import('../src/lib/webauthn.ts');
+  const sample = new Uint8Array([0, 1, 2, 251, 252, 253, 254, 255]);
+  const encoded = bufferToBase64url(sample);
+  assert.doesNotMatch(encoded, /[+/=]/);
+  const decoded = new Uint8Array(base64urlToBuffer(encoded));
+  assert.deepEqual([...decoded], [...sample]);
+});
+
+test('AccountSecurityPanel renders Passkeys + TOTP with safe SVG data URI (zero @html) and is wired into ProfileSettingsPanel', () => {
+  const secSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AccountSecurityPanel.svelte'), 'utf8');
+  const panelSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'ProfileSettingsPanel.svelte'), 'utf8');
+
+  assert.match(secSrc, /\/api\/me\/security/);
+  assert.match(secSrc, /\+ Add Passkey/);
+  assert.match(secSrc, /\/api\/me\/passkeys\/begin/);
+  assert.match(secSrc, /\/api\/me\/passkeys\/finish/);
+  assert.match(secSrc, /navigator\.credentials\.create/);
+  assert.match(secSrc, /\/api\/me\/passkeys\//);
+  assert.match(secSrc, /Set up Authenticator App/);
+  assert.match(secSrc, /\/api\/me\/totp\/begin/);
+  assert.match(secSrc, /\/api\/me\/totp\/confirm/);
+  assert.match(secSrc, /\/api\/me\/totp/);
+  assert.match(secSrc, /data:image\/svg\+xml;utf8,/);
+  assert.match(secSrc, /alt="Authenticator QR code"/);
+  assert.match(secSrc, /One-Time Recovery Codes/);
+  assert.doesNotMatch(secSrc, /\{@html\b|\.innerHTML\b|pattern="[^"]*\{/);
+
+  assert.match(panelSrc, /import AccountSecurityPanel/);
+  assert.match(panelSrc, /<AccountSecurityPanel/);
 });
