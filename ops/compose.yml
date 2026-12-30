@@ -20,6 +20,8 @@ services:
   db:
     image: ${BOXES_DB_IMAGE:-postgres:16-bookworm}
     platform: linux/amd64
+    labels:
+      net.unraid.docker.icon: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/postgres.png"
     environment:
       POSTGRES_USER: ${BOXES_DB_USER:-boxes}
       POSTGRES_PASSWORD: ${BOXES_DB_PASSWORD:?}
@@ -58,6 +60,9 @@ services:
   app:
     image: ${BOXES_APP_IMAGE:-ghcr.io/jaymart1983/boxes:main}
     init: true
+    labels:
+      net.unraid.docker.icon: "${BOXES_APP_URL}/icon-192.png"
+      net.unraid.docker.webui: "${BOXES_APP_URL}"
     environment:
       APP_SLUG: boxes
       APP_NAME: Boxes
@@ -110,6 +115,8 @@ services:
   cloudflared:
     image: cloudflare/cloudflared:latest
     command: tunnel --no-autoupdate run
+    labels:
+      net.unraid.docker.icon: "https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/cloudflare.png"
     environment:
       TUNNEL_TOKEN: ${BOXES_CLOUDFLARE_TUNNEL_TOKEN:?}
     networks:
