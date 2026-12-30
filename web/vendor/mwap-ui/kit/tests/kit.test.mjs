@@ -125,8 +125,8 @@ test('AvatarCropModal and ProfileSettingsPanel implement 512x512 WebP/JPEG uploa
   assert.match(panelSrc, /activeFields\.address/);
   assert.match(panelSrc, /activeFields\.about_me/);
   assert.match(panelSrc, /activeFields\.timezone/);
-  assert.match(panelSrc, /Change Photo/);
-  assert.match(panelSrc, /Remove Photo/);
+  assert.match(panelSrc, /Change profile photo or icon/);
+  assert.match(panelSrc, /Remove photo/);
   assert.match(panelSrc, /Sign out all devices/);
 
   assert.match(apiSrc, /export interface UserProfile/);
@@ -159,7 +159,7 @@ test('Avatar presets provide >= 24 locally bundled curated icons and two-tab Ava
   assert.match(cropSrc, /Save Icon/);
   assert.match(cropSrc, /renderPresetAvatarToCanvas/);
   assert.match(cropSrc, /'image\/png'/);
-  assert.match(panelSrc, /Pick an Icon/);
+  assert.match(panelSrc, /<AvatarCropModal/);
   assert.match(indexSrc, /AVATAR_PRESET_ICONS/);
 });
 
@@ -249,10 +249,10 @@ test('ProfileSettingsPanel enforces mobile overflow protection and selectable/au
   const tzSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'timezone.ts'), 'utf8');
 
   // Mobile responsive fit rules (zero horizontal overflow on 360px-412px)
-  assert.match(panelSrc, /\.profile-panel\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
-  assert.match(panelSrc, /\.avatar-row\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
-  assert.match(panelSrc, /\.avatar-actions\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
-  assert.match(panelSrc, /\.timezone-row\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  assert.match(panelSrc, /\.profile-panel,[\s\S]*?min-width:\s*0;[\s\S]*?max-width:\s*100%;/);
+  assert.match(panelSrc, /\.identity-hero\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  assert.match(panelSrc, /\.timezone-row\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
+  assert.match(panelSrc, /\.tz-pills\s*\{[^}]*flex-wrap:\s*wrap;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s);
 
   // Selectable IANA timezone <select> + auto-detection + device button
   assert.match(panelSrc, /<select[\s\S]*id="mwap-profile-tz"/);
@@ -295,7 +295,7 @@ test('ProfileMenu renders non-interactive version footer with /auth/config disco
   const shellSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AppShell.svelte'), 'utf8');
   const apiSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'api.ts'), 'utf8');
 
-  assert.match(apiSrc, /export const PLATFORM_VERSION = 'v0\.11\.0'/);
+  assert.match(apiSrc, /export const PLATFORM_VERSION = 'v0\.12\.0'/);
   assert.match(apiSrc, /platform_version\?:\s*string/);
   assert.match(apiSrc, /app_commit\?:\s*string/);
   assert.match(menuSrc, /version\?:\s*string/);
@@ -367,4 +367,38 @@ test('AccountSecurityPanel renders Passkeys + TOTP with safe SVG data URI (zero 
 
   assert.match(panelSrc, /import AccountSecurityPanel/);
   assert.match(panelSrc, /<AccountSecurityPanel/);
+});
+
+test('ProfileSettingsPanel & AccountSecurityPanel implement Linear/Clerk master-detail UX, extraTabs, dirty save bar, and hairline rows', () => {
+  const panelSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'ProfileSettingsPanel.svelte'), 'utf8');
+  const secSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AccountSecurityPanel.svelte'), 'utf8');
+  const indexSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'index.ts'), 'utf8');
+
+  // Exported ProfileSettingsTab type & extraTabs/initialTab props
+  assert.match(indexSrc, /type ProfileSettingsTab/);
+  assert.match(panelSrc, /export interface ProfileSettingsTab/);
+  assert.match(panelSrc, /extraTabs\?:\s*ProfileSettingsTab\[\]/);
+  assert.match(panelSrc, /initialTab\?:\s*string/);
+  assert.match(panelSrc, /hashchange/);
+  assert.match(panelSrc, /norm === 'account' \|\| norm === 'security'/);
+
+  // Interactive 80px circular avatar overlay + quiet toast + dirty-state save bar
+  assert.match(panelSrc, /width="80"\s+height="80"/);
+  assert.match(panelSrc, /aria-label="Change profile photo or icon"/);
+  assert.match(panelSrc, /avatar-edit-badge/);
+  assert.match(panelSrc, /const isDirty = \$derived/);
+  assert.match(panelSrc, /Unsaved changes/);
+  assert.match(panelSrc, /Save changes/);
+  assert.match(panelSrc, /Discard/);
+  assert.match(panelSrc, /quiet-toast/);
+  assert.match(panelSrc, /grid-template-columns:\s*210px minmax\(0, 1fr\)/);
+  assert.match(panelSrc, /@media\s*\(max-width:\s*768px\)/);
+
+  // Clerk/Vercel quiet-chrome hairline rows + collapsed-by-default passkey form
+  assert.match(secSrc, /border-bottom:\s*1px solid var\(--border-subtle\)/);
+  assert.match(secSrc, /showAddPasskeyForm = \$state\(false\)/);
+  assert.match(secSrc, /Connected/);
+  assert.match(secSrc, /Active/);
+  assert.doesNotMatch(panelSrc, /\{@html\b|\.innerHTML\b/);
+  assert.doesNotMatch(secSrc, /\{@html\b|\.innerHTML\b/);
 });
