@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jaymart1983/homelab-ops/platform/pkg/ai"
 	"github.com/jaymart1983/homelab-ops/platform/pkg/config"
 	"github.com/jaymart1983/homelab-ops/platform/pkg/security"
 )
@@ -65,6 +66,25 @@ func (s *Service) Close() {
 	if s.Analyzer != nil {
 		s.Analyzer.Close()
 	}
+}
+
+func (s *Service) aiConfig() ai.Config {
+	cfg := ai.FromPlatformConfig(s.Cfg)
+	if strings.TrimSpace(s.Opts.GeminiAPIKey) != "" {
+		cfg.GeminiAPIKey = strings.TrimSpace(s.Opts.GeminiAPIKey)
+	}
+	if strings.TrimSpace(s.Opts.GeminiModel) != "" {
+		cfg.GeminiModel = strings.TrimSpace(s.Opts.GeminiModel)
+	}
+	if strings.TrimSpace(cfg.AppSlug) == "" {
+		cfg.AppSlug = "boxes"
+	}
+	return cfg
+}
+
+// AIEnabled reports whether either the agy bridge (AI_PROVIDER=agy|auto) or GEMINI_API_KEY is configured.
+func (s *Service) AIEnabled() bool {
+	return s.aiConfig().IsConfigured()
 }
 
 func nullableUUID(id string) *string {

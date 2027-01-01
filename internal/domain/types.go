@@ -3,7 +3,11 @@
 // and MCP tools/UI Apps on top of homelab-ops/platform.
 package domain
 
-import "time"
+import (
+	"time"
+
+	"github.com/jaymart1983/homelab-ops/platform/pkg/ai"
+)
 
 var (
 	ValidBoxStatuses = map[string]bool{
@@ -51,7 +55,7 @@ type Options struct {
 }
 
 func (o Options) AIEnabled() bool {
-	return o.GeminiAPIKey != ""
+	return ai.IsConfigured(o.GeminiAPIKey)
 }
 
 type StorageLocation struct {

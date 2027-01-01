@@ -37,7 +37,7 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux, authSvc *auth.Service) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"google_enabled":    authSvc.GoogleEnabled(),
 			"dev_login_enabled": s.Cfg.DevLogin,
-			"ai_enabled":        s.Opts.AIEnabled(),
+			"ai_enabled":        s.AIEnabled(),
 			"ai_auto_analyze":   s.Opts.AIAutoAnalyze,
 			"ai_model":          s.Opts.GeminiModel,
 			"public_origin":     s.Cfg.PublicOrigin,
@@ -774,7 +774,7 @@ func (s *Service) handleSnapDisposition(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusBadRequest, "Could not process uploaded media: "+err.Error())
 		return
 	}
-	if s.Opts.AIEnabled() && s.Opts.AIAutoAnalyze && s.Analyzer.Enqueue(r.Context(), saved.ID, u.ID) {
+	if s.AIEnabled() && s.Opts.AIAutoAnalyze && s.Analyzer.Enqueue(r.Context(), saved.ID, u.ID) {
 		saved.AIStatus = "queued"
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
@@ -1148,7 +1148,7 @@ func (s *Service) handleMediaProgress(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ai_enabled":      s.Opts.AIEnabled(),
+		"ai_enabled":      s.AIEnabled(),
 		"ai_auto_analyze": s.Opts.AIAutoAnalyze,
 		"ai_model":        s.Opts.GeminiModel,
 		"counts": map[string]int{
@@ -1167,8 +1167,8 @@ func (s *Service) handleMediaProgress(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleAnalyzePending(w http.ResponseWriter, r *http.Request) {
-	if !s.Opts.AIEnabled() {
-		writeErr(w, http.StatusServiceUnavailable, "GEMINI_API_KEY is not configured.")
+	if !s.AIEnabled() {
+		writeErr(w, http.StatusServiceUnavailable, "AI provider is not configured (set AI_PROVIDER=agy with AI_BRIDGE_URL/AI_BRIDGE_TOKEN, or GEMINI_API_KEY).")
 		return
 	}
 	u, _ := auth.UserFromContext(r.Context())
@@ -1276,7 +1276,7 @@ func (s *Service) handleUploadMedia(w http.ResponseWriter, r *http.Request) {
 		syncRaw = strings.ToLower(strings.TrimSpace(r.FormValue("sync")))
 	}
 	syncWanted := syncRaw == "true" || syncRaw == "1"
-	if autoWanted && s.Opts.AIEnabled() && s.Opts.AIAutoAnalyze {
+	if autoWanted && s.AIEnabled() && s.Opts.AIAutoAnalyze {
 		if syncWanted {
 			if analyzed, err := s.Analyzer.AnalyzeMedia(r.Context(), saved.ID, u.ID); err == nil && analyzed != nil {
 				saved = analyzed
@@ -1619,7 +1619,7 @@ func (s *Service) handleChunkComplete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "Could not process uploaded media: "+err.Error())
 		return
 	}
-	if meta.AutoAnalyze && s.Opts.AIEnabled() && s.Opts.AIAutoAnalyze && s.Analyzer.Enqueue(r.Context(), saved.ID, u.ID) {
+	if meta.AutoAnalyze && s.AIEnabled() && s.Opts.AIAutoAnalyze && s.Analyzer.Enqueue(r.Context(), saved.ID, u.ID) {
 		saved.AIStatus = "queued"
 	}
 	if createdDisp != nil {
@@ -1643,8 +1643,8 @@ func (s *Service) handleChunkCancel(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleAnalyzeMedia(w http.ResponseWriter, r *http.Request) {
-	if !s.Opts.AIEnabled() {
-		writeErr(w, http.StatusServiceUnavailable, "GEMINI_API_KEY is not configured.")
+	if !s.AIEnabled() {
+		writeErr(w, http.StatusServiceUnavailable, "AI provider is not configured (set AI_PROVIDER=agy with AI_BRIDGE_URL/AI_BRIDGE_TOKEN, or GEMINI_API_KEY).")
 		return
 	}
 	u, _ := auth.UserFromContext(r.Context())

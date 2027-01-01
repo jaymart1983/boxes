@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -1293,5 +1294,116 @@ func TestPasskeysAndTOTPEndpoints(t *testing.T) {
 	handler.ServeHTTP(recSec, reqSec)
 	if recSec.Code != http.StatusOK || !strings.Contains(recSec.Body.String(), `"passkey_available":true`) {
 		t.Fatalf("GET /api/me/security failed: %d %s", recSec.Code, recSec.Body.String())
+	}
+}
+
+func TestAnalyzerPkgAIAgyBridgeAndFallback(t *testing.T) {
+	tmpDir := t.TempDir()
+	samplePhoto := filepath.Join(tmpDir, "sample.jpg")
+	if err := os.WriteFile(samplePhoto, []byte{0xff, 0xd8, 0xff, 0xd9}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var bridgeCalls int
+	var gotAuth, gotApp, gotUser, gotThread, gotPath string
+	var bridgeFail bool
+	bridgeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bridgeCalls++
+		gotAuth = r.Header.Get("Authorization")
+		gotApp = r.Header.Get("X-MWAP-App")
+		gotUser = r.Header.Get("X-MWAP-User-ID")
+		gotThread = r.Header.Get("X-MWAP-Thread-ID")
+		gotPath = r.URL.Path
+		if bridgeFail {
+			http.Error(w, "bridge unavailable", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"candidates": []map[string]any{
+				{"content": map[string]any{"parts": []map[string]any{
+					{"text": `{"box_number":42,"summary":"Via agy bridge","items":[{"name":"Camping lantern","quantity":1}]}`},
+				}}},
+			},
+		})
+	}))
+	defer bridgeSrv.Close()
+
+	var geminiCalls int
+	var gotGeminiKey string
+	geminiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		geminiCalls++
+		gotGeminiKey = r.Header.Get("x-goog-api-key")
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"candidates": []map[string]any{
+				{"content": map[string]any{"parts": []map[string]any{
+					{"text": `{"box_number":99,"summary":"Via Gemini fallback","items":[{"name":"Fallback item","quantity":1}]}`},
+				}}},
+			},
+		})
+	}))
+	defer geminiSrv.Close()
+
+	// 1. AI_PROVIDER=agy with bridge configured and NO GEMINI_API_KEY reports AIEnabled() == true and routes to bridge.
+	t.Setenv("AI_PROVIDER", "agy")
+	t.Setenv("AI_BRIDGE_URL", bridgeSrv.URL)
+	t.Setenv("AI_BRIDGE_TOKEN", "bridge-secret-token")
+	t.Setenv("GEMINI_API_KEY", "")
+
+	opts := Options{GeminiModel: "gemini-test"}
+	if !opts.AIEnabled() {
+		t.Fatal("expected Options.AIEnabled() == true when AI_PROVIDER=agy and bridge env is set")
+	}
+
+	cfg := &config.Config{
+		AppSlug:       "boxes",
+		AIProvider:    "agy",
+		AIBridgeURL:   bridgeSrv.URL,
+		AIBridgeToken: "bridge-secret-token",
+	}
+	svc := NewService(nil, cfg, opts, nil)
+	defer svc.Close()
+	if !svc.AIEnabled() {
+		t.Fatal("expected Service.AIEnabled() == true when agy bridge is configured without GEMINI_API_KEY")
+	}
+
+	parsed, err := svc.Analyzer.callGemini(context.Background(), "user-42", "photo", samplePhoto, "image/jpeg", "inspect box", nil)
+	if err != nil {
+		t.Fatalf("callGemini via agy bridge failed: %v", err)
+	}
+	if bridgeCalls != 1 || geminiCalls != 0 {
+		t.Fatalf("expected 1 bridge call and 0 gemini calls, got bridge=%d gemini=%d", bridgeCalls, geminiCalls)
+	}
+	if gotAuth != "Bearer bridge-secret-token" {
+		t.Fatalf("expected Bearer bridge-secret-token, got %q", gotAuth)
+	}
+	if gotApp != "boxes" || gotUser != "user-42" || gotThread != "" {
+		t.Fatalf("unexpected scope headers app=%q user=%q thread=%q", gotApp, gotUser, gotThread)
+	}
+	if gotPath != "/v1beta/models/gemini-test:generateContent" {
+		t.Fatalf("unexpected bridge path %q", gotPath)
+	}
+	if gotSummary, _ := parsed["summary"].(string); gotSummary != "Via agy bridge" {
+		t.Fatalf("expected summary from agy bridge, got %v", parsed)
+	}
+
+	// 2. When agy bridge returns 502 and GEMINI_API_KEY is set, callGemini falls back automatically to Gemini REST.
+	bridgeFail = true
+	svc.Opts.GeminiAPIKey = "fallback-gemini-key"
+	svc.Analyzer.SetAPIBase(geminiSrv.URL)
+
+	parsedFallback, err := svc.Analyzer.callGemini(context.Background(), "user-42", "photo", samplePhoto, "image/jpeg", "inspect box", nil)
+	if err != nil {
+		t.Fatalf("callGemini fallback failed: %v", err)
+	}
+	if bridgeCalls != 2 || geminiCalls != 1 {
+		t.Fatalf("expected bridge=2 gemini=1 after fallback, got bridge=%d gemini=%d", bridgeCalls, geminiCalls)
+	}
+	if gotGeminiKey != "fallback-gemini-key" {
+		t.Fatalf("expected x-goog-api-key fallback-gemini-key, got %q", gotGeminiKey)
+	}
+	if gotSummary, _ := parsedFallback["summary"].(string); gotSummary != "Via Gemini fallback" {
+		t.Fatalf("expected summary from Gemini fallback, got %v", parsedFallback)
 	}
 }

@@ -19,6 +19,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/jaymart1983/homelab-ops/platform/pkg/ai"
 )
 
 const (
@@ -108,7 +110,7 @@ func (a *Analyzer) worker() {
 }
 
 func (a *Analyzer) Enqueue(ctx context.Context, mediaID int64, authUserID string) bool {
-	if !a.svc.Opts.AIEnabled() {
+	if !a.svc.AIEnabled() {
 		return false
 	}
 	_, _ = a.svc.Pool.Exec(ctx, `
@@ -139,8 +141,8 @@ func (a *Analyzer) setStage(ctx context.Context, mediaID int64, msg string) {
 }
 
 func (a *Analyzer) AnalyzeMedia(ctx context.Context, mediaID int64, authUserID string) (*MediaAsset, error) {
-	if !a.svc.Opts.AIEnabled() {
-		return nil, errors.New("GEMINI_API_KEY is not configured")
+	if !a.svc.AIEnabled() {
+		return nil, errors.New("AI provider is not configured")
 	}
 
 	var mediaKind, scope, storageMode, mimeType, caption string
@@ -208,7 +210,7 @@ func (a *Analyzer) AnalyzeMedia(ctx context.Context, mediaID int64, authUserID s
 	}
 
 	prompt := buildGeminiPrompt(mediaKind, scope, existingBoxLabel, locNames, caption)
-	parsed, err := a.callGemini(ctx, mediaKind, payloadPath, payloadMIME, prompt, func(stage string) {
+	parsed, err := a.callGemini(ctx, authUserID, mediaKind, payloadPath, payloadMIME, prompt, func(stage string) {
 		a.setStage(ctx, mediaID, stage)
 	})
 	if err != nil {
@@ -290,23 +292,35 @@ func (a *Analyzer) preparePayload(ctx context.Context, mediaKind string, relPath
 	return origFull, mimeType, "", nil
 }
 
-func (a *Analyzer) callGemini(ctx context.Context, mediaKind, filePath, mimeType, prompt string, onStage func(string)) (map[string]any, error) {
+func (a *Analyzer) callGemini(ctx context.Context, authUserID, mediaKind, filePath, mimeType, prompt string, onStage func(string)) (map[string]any, error) {
 	st, err := os.Stat(filePath)
 	if err != nil {
 		return nil, err
 	}
-	apiKey := a.svc.Opts.GeminiAPIKey
+	aiCfg := a.svc.aiConfig()
+	if base := strings.TrimRight(strings.TrimSpace(a.apiBase), "/"); base != "" && base != geminiAPIBase {
+		if strings.HasSuffix(base, "/v1beta") {
+			aiCfg.GeminiBaseURL = base
+		} else {
+			aiCfg.GeminiBaseURL = base + "/v1beta"
+		}
+	}
+	apiKey := aiCfg.GeminiAPIKey
 	model := a.svc.Opts.GeminiModel
+	if model == "" {
+		model = aiCfg.GeminiModel
+	}
 	if model == "" {
 		model = "gemini-3.5-flash-lite"
 	}
 
 	var mediaPart map[string]any
 	var uploadedFileName string
+	useGeminiFilesAPI := false
 
 	if st.Size() <= geminiInlineMaxBytes {
 		if onStage != nil {
-			onStage("Sending media to Gemini AI...")
+			onStage("Sending media to AI...")
 		}
 		raw, err := os.ReadFile(filePath)
 		if err != nil {
@@ -319,6 +333,10 @@ func (a *Analyzer) callGemini(ctx context.Context, mediaKind, filePath, mimeType
 			},
 		}
 	} else {
+		if apiKey == "" {
+			return nil, fmt.Errorf("media exceeds %d MB inline limit and GEMINI_API_KEY is not configured for Gemini Files API", geminiInlineMaxBytes/(1024*1024))
+		}
+		useGeminiFilesAPI = true
 		if onStage != nil {
 			onStage(fmt.Sprintf("Uploading %.1f MB media to Gemini Files API...", float64(st.Size())/(1024*1024)))
 		}
@@ -346,11 +364,11 @@ func (a *Analyzer) callGemini(ctx context.Context, mediaKind, filePath, mimeType
 	if onStage != nil {
 		switch mediaKind {
 		case "audio":
-			onStage(fmt.Sprintf("Gemini (%s) listening & transcribing audio...", model))
+			onStage(fmt.Sprintf("AI (%s) listening & transcribing audio...", model))
 		case "photo":
-			onStage(fmt.Sprintf("Gemini (%s) inspecting photo...", model))
+			onStage(fmt.Sprintf("AI (%s) inspecting photo...", model))
 		default:
-			onStage(fmt.Sprintf("Gemini (%s) watching & transcribing...", model))
+			onStage(fmt.Sprintf("AI (%s) watching & transcribing...", model))
 		}
 	}
 
@@ -370,21 +388,21 @@ func (a *Analyzer) callGemini(ctx context.Context, mediaKind, filePath, mimeType
 		},
 	}
 	rawReq, _ := json.Marshal(reqBody)
-	endpoint := fmt.Sprintf("%s/v1beta/models/%s:generateContent?key=%s", a.baseURL(), url.PathEscape(model), url.QueryEscape(apiKey))
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(rawReq))
+	if useGeminiFilesAPI {
+		// Gemini Files API URIs are bound to GEMINI_API_KEY and must execute against Gemini REST directly.
+		aiCfg.Provider = ai.ProviderGemini
+	}
+	rawResp, err := ai.DoGeminiGenerateContent(ctx, ai.GeminiCallOptions{
+		Config:     aiCfg,
+		AppSlug:    aiCfg.AppSlug,
+		UserID:     strings.TrimSpace(authUserID),
+		ThreadID:   "",
+		HTTPClient: a.httpClient,
+	}, model, rawReq)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("AI request failed: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := a.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("gemini request failed: %w", err)
-	}
-	defer resp.Body.Close()
-	respBytes, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("gemini API HTTP %d: %s", resp.StatusCode, truncateStr(string(respBytes), 260))
-	}
+	respBytes := rawResp.Body
 
 	var genResp struct {
 		Candidates []struct {
@@ -397,10 +415,10 @@ func (a *Analyzer) callGemini(ctx context.Context, mediaKind, filePath, mimeType
 		} `json:"candidates"`
 	}
 	if err := json.Unmarshal(respBytes, &genResp); err != nil {
-		return nil, fmt.Errorf("decode gemini response: %w", err)
+		return nil, fmt.Errorf("decode AI response: %w", err)
 	}
 	if len(genResp.Candidates) == 0 {
-		return nil, errors.New("gemini returned no candidates")
+		return nil, errors.New("AI returned no candidates")
 	}
 	var textParts []string
 	for _, p := range genResp.Candidates[0].Content.Parts {
