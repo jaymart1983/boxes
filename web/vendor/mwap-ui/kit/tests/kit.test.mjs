@@ -295,7 +295,7 @@ test('ProfileMenu renders non-interactive version footer with /auth/config disco
   const shellSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AppShell.svelte'), 'utf8');
   const apiSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'api.ts'), 'utf8');
 
-  assert.match(apiSrc, /export const PLATFORM_VERSION = 'v0\.13\.0'/);
+  assert.match(apiSrc, /export const PLATFORM_VERSION = 'v0\.13\.1'/);
   assert.match(apiSrc, /platform_version\?:\s*string/);
   assert.match(apiSrc, /app_commit\?:\s*string/);
   assert.match(menuSrc, /version\?:\s*string/);
@@ -412,4 +412,57 @@ test('SignInCard respects google_enabled=false from /auth/config while defaultin
   assert.match(signInSrc, /fetchedGoogleEnabled = \$state\(true\)/);
   assert.match(signInSrc, /typeof cfg\.google_enabled === 'boolean'/);
   assert.match(signInSrc, /\{#if effectiveGoogleEnabled\}/);
+});
+
+test('AiChatComposer implements floating double-ring pill, +, model selector, Web Speech mic, circular send/stop, and AiThreadPanel wiring', () => {
+  const composerSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AiChatComposer.svelte'), 'utf8');
+  const threadSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AiThreadPanel.svelte'), 'utf8');
+  const indexSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'index.ts'), 'utf8');
+
+  // Exported from index.ts
+  assert.match(indexSrc, /default as AiChatComposer,\s*type AiComposerModel/);
+
+  // Floating double-ring pill container
+  assert.match(composerSrc, /class="ai-composer-outer"/);
+  assert.match(composerSrc, /class="ai-composer-inner"/);
+  assert.match(composerSrc, /\.ai-composer-outer\s*\{[^}]*padding:\s*4px;[^}]*border-radius:\s*28px;/s);
+  assert.match(composerSrc, /\.ai-composer-inner\s*\{[^}]*border-radius:\s*24px;/s);
+
+  // Borderless auto-growing textarea + Enter/Shift+Enter + attachment chips + drag/drop + paste
+  assert.match(composerSrc, /<textarea[\s\S]*class="ai-textarea"/);
+  assert.match(composerSrc, /border:\s*none;\s*outline:\s*none;/);
+  assert.match(composerSrc, /event\.key === 'Enter'/);
+  assert.match(composerSrc, /!event\.shiftKey/);
+  assert.match(composerSrc, /ondrop=\{handleDrop\}/);
+  assert.match(composerSrc, /onpaste=\{handlePaste\}/);
+  assert.match(composerSrc, /class="ai-attachments"/);
+
+  // Bottom-left: + attachment button + Model selector pill with 4-point sparkle SVG
+  assert.match(composerSrc, /allowAttachments\s*=\s*true/);
+  assert.match(composerSrc, /type="file"/);
+  assert.match(composerSrc, /aria-label="Attach files"/);
+  assert.match(composerSrc, /onAttach\?:/);
+  assert.match(composerSrc, /onPlusClick\?:/);
+  assert.match(composerSrc, /export interface AiComposerModel/);
+  assert.match(composerSrc, /class="ai-sparkle"/);
+  assert.match(composerSrc, /role="listbox"/);
+  assert.match(composerSrc, /role="option"/);
+  assert.match(composerSrc, /ai-model-static/);
+
+  // Bottom-right: Web Speech API mic button + 36x36 circular send / stop / spinner button
+  assert.match(composerSrc, /SpeechRecognition/);
+  assert.match(composerSrc, /webkitSpeechRecognition/);
+  assert.match(composerSrc, /onVoiceAudio\?:/);
+  assert.match(composerSrc, /aria-label=\{isListening \? 'Stop voice dictation' : 'Voice dictation'\}/);
+  assert.match(composerSrc, /\.ai-send-btn\s*\{[^}]*width:\s*36px;[^}]*height:\s*36px;[^}]*border-radius:\s*50%;/s);
+  assert.match(composerSrc, /aria-label="Send message"/);
+  assert.match(composerSrc, /aria-label="Stop generating"/);
+  assert.match(composerSrc, /ai-spinner/);
+
+  // Zero raw HTML sinks
+  assert.doesNotMatch(composerSrc, /\{@html\b|\.innerHTML\b|\.outerHTML\b|insertAdjacentHTML\b/);
+
+  // Wired into AiThreadPanel
+  assert.match(threadSrc, /import AiChatComposer/);
+  assert.match(threadSrc, /<AiChatComposer/);
 });
