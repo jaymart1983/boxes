@@ -295,7 +295,7 @@ test('ProfileMenu renders non-interactive version footer with /auth/config disco
   const shellSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AppShell.svelte'), 'utf8');
   const apiSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'api.ts'), 'utf8');
 
-  assert.match(apiSrc, /export const PLATFORM_VERSION = 'v0\.13\.1'/);
+  assert.match(apiSrc, /export const PLATFORM_VERSION = 'v0\.14\.0'/);
   assert.match(apiSrc, /platform_version\?:\s*string/);
   assert.match(apiSrc, /app_commit\?:\s*string/);
   assert.match(menuSrc, /version\?:\s*string/);

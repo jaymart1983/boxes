@@ -201,7 +201,7 @@
 
 {#if data && !data.ai_enabled}
 	<div class="error-banner" style="margin-bottom:1rem;">
-		Server-side AI evaluation is not enabled yet (set <code>GEMINI_API_KEY</code> in Unraid's <code>app.env</code>).
+		Server-side AI evaluation is not enabled yet (configure <code>AI_PROVIDER=agy</code> with <code>AI_BRIDGE_URL</code>/<code>AI_BRIDGE_TOKEN</code>, or set <code>GEMINI_API_KEY</code> in your environment).
 	</div>
 {/if}
 
