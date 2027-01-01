@@ -35,7 +35,7 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux, authSvc *auth.Service) {
 	mux.HandleFunc("GET /api/capabilities", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]any{
-			"google_enabled":    s.Cfg.GoogleClientID != "" && s.Cfg.GoogleClientSecret != "",
+			"google_enabled":    authSvc.GoogleEnabled(),
 			"dev_login_enabled": s.Cfg.DevLogin,
 			"ai_enabled":        s.Opts.AIEnabled(),
 			"ai_auto_analyze":   s.Opts.AIAutoAnalyze,

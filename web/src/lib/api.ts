@@ -241,6 +241,7 @@ export async function fetchAuthState(): Promise<AuthState> {
 			app_slug?: string;
 			app_name?: string;
 			dev_login?: boolean;
+			google_enabled?: boolean;
 			turnstile_enabled?: boolean;
 			turnstile_site_key?: string;
 			sso_enabled?: boolean;
@@ -266,7 +267,8 @@ export async function fetchAuthState(): Promise<AuthState> {
 	]);
 	return {
 		authenticated: Boolean(me.authenticated),
-		google_enabled: Boolean(caps.google_enabled),
+		google_enabled:
+			typeof me.google_enabled === 'boolean' ? me.google_enabled : Boolean(caps.google_enabled),
 		dev_login_enabled: Boolean(caps.dev_login_enabled ?? me.dev_login),
 		turnstile_enabled: Boolean(me.turnstile_enabled),
 		turnstile_site_key: me.turnstile_site_key ?? '',

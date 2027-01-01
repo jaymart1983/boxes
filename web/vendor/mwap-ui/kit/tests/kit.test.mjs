@@ -295,7 +295,7 @@ test('ProfileMenu renders non-interactive version footer with /auth/config disco
   const shellSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AppShell.svelte'), 'utf8');
   const apiSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'api.ts'), 'utf8');
 
-  assert.match(apiSrc, /export const PLATFORM_VERSION = 'v0\.12\.0'/);
+  assert.match(apiSrc, /export const PLATFORM_VERSION = 'v0\.13\.0'/);
   assert.match(apiSrc, /platform_version\?:\s*string/);
   assert.match(apiSrc, /app_commit\?:\s*string/);
   assert.match(menuSrc, /version\?:\s*string/);
@@ -401,4 +401,15 @@ test('ProfileSettingsPanel & AccountSecurityPanel implement Linear/Clerk master-
   assert.match(secSrc, /Active/);
   assert.doesNotMatch(panelSrc, /\{@html\b|\.innerHTML\b/);
   assert.doesNotMatch(secSrc, /\{@html\b|\.innerHTML\b/);
+});
+
+test('SignInCard respects google_enabled=false from /auth/config while defaulting to true when omitted', () => {
+  const signInSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'SignInCard.svelte'), 'utf8');
+  const apiSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'api.ts'), 'utf8');
+
+  assert.match(apiSrc, /google_enabled\?:\s*boolean/);
+  assert.match(signInSrc, /googleEnabled\?:\s*boolean/);
+  assert.match(signInSrc, /fetchedGoogleEnabled = \$state\(true\)/);
+  assert.match(signInSrc, /typeof cfg\.google_enabled === 'boolean'/);
+  assert.match(signInSrc, /\{#if effectiveGoogleEnabled\}/);
 });
