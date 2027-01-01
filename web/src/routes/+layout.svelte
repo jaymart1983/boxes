@@ -118,10 +118,18 @@
 		tagline="Private household inventory for moving boxes, storage locations, QR labels, and AI visual search."
 		logoSrc="/logo.svg"
 		{nextPath}
-		error={auth && !auth.google_enabled && !auth.dev_login_enabled
-			? 'Google OIDC is not configured on this server.'
+		error={auth &&
+		!auth.google_enabled &&
+		!auth.dev_login_enabled &&
+		!auth.passkey_enabled &&
+		!auth.email_otp_enabled &&
+		!auth.sms_otp_enabled &&
+		!auth.totp_enabled &&
+		!auth.password_auth_enabled
+			? 'No sign-in methods are currently enabled on this server.'
 			: ''}
 		devLogin={Boolean(auth?.dev_login_enabled)}
+		googleEnabled={auth?.google_enabled}
 		turnstileSiteKey={auth?.turnstile_site_key ?? ''}
 		publicSignup={Boolean(auth?.public_signup_enabled)}
 		passwordAuthEnabled={Boolean(auth?.password_auth_enabled)}
