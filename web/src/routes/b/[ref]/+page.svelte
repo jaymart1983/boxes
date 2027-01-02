@@ -592,8 +592,10 @@
 	.audio-card-player {
 		padding: 0.65rem;
 		border-radius: 8px;
-		background: var(--surface-subtle);
-		border: 1px solid var(--border-subtle);
+		background: var(--surface-bg);
+		border: var(--card-border);
+		backdrop-filter: blur(var(--surface-blur));
+		-webkit-backdrop-filter: blur(var(--surface-blur));
 	}
 	.stack {
 		display: flex;
@@ -618,10 +620,13 @@
 		background: var(--surface-alt);
 	}
 	.media-card {
-		border: 1px solid var(--border);
+		border: var(--card-border);
 		border-radius: 12px;
 		padding: 0.75rem;
-		background: var(--surface);
+		background: var(--surface-bg);
+		box-shadow: var(--shadow-card);
+		backdrop-filter: blur(var(--surface-blur));
+		-webkit-backdrop-filter: blur(var(--surface-blur));
 	}
 	.media-el {
 		width: 100%;

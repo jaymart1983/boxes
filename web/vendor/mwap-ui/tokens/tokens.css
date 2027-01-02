@@ -73,6 +73,19 @@
     --shadow-sm: light-dark(0 1px 3px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(0, 0, 0, 0.35));
     --shadow-md: light-dark(0 8px 24px rgba(15, 23, 42, 0.12), 0 12px 32px rgba(0, 0, 0, 0.45));
 
+    /* Material depth, flowing canvas, frosted glass & button tokens (platform/v0.15.0+) */
+    --bg-image: none;
+    --surface-bg: var(--surface);
+    --surface-blur: 0px;
+    --surface-sheen: none;
+    --card-border: 1px solid var(--border-subtle);
+    --shadow-card: var(--shadow-sm);
+    --shadow-float: var(--shadow-md);
+    --shadow-glow: 0 0 0 1px color-mix(in oklab, var(--accent) 18%, transparent);
+    --btn-bg: var(--surface-raised);
+    --btn-hover-bg: var(--hover);
+    --btn-radius: var(--r-md);
+
     --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
     --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     --text-xs: 0.75rem;
@@ -91,6 +104,152 @@
     --z-nav: 90;
     --z-modal: 200;
     --z-toast: 250;
+  }
+
+  /* Classic explicit theme presets (100% backwards-compatible) */
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #f5f6f8;
+    --bg-image: none;
+    --surface: #ffffff;
+    --surface-raised: #ffffff;
+    --surface-subtle: #eceff4;
+    --surface-bg: #ffffff;
+    --surface-blur: 0px;
+    --surface-sheen: none;
+    --card-border: 1px solid var(--border-subtle);
+    --text: #111827;
+    --text-muted: #475569;
+    --border: #767e8c;
+    --border-subtle: #d4d9e2;
+    --hover: #e9edf3;
+    --accent-ink: #ffffff;
+  }
+
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0b1220;
+    --bg-image: none;
+    --surface: #131c2e;
+    --surface-raised: #19243b;
+    --surface-subtle: #101828;
+    --surface-bg: #131c2e;
+    --surface-blur: 0px;
+    --surface-sheen: none;
+    --card-border: 1px solid var(--border-subtle);
+    --text: #f1f5f9;
+    --text-muted: #a9b6c9;
+    --border: #5c6b84;
+    --border-subtle: #25334d;
+    --hover: #1e2c46;
+    --accent-ink: #04131c;
+  }
+
+  :root[data-theme="warm-parchment"] {
+    color-scheme: light;
+    --bg: #fbf8f2;
+    --bg-image: none;
+    --surface: #fffdf9;
+    --surface-raised: #ffffff;
+    --surface-subtle: #f3ede2;
+    --code-bg: #f4efe6;
+    --surface-bg: #fffdf9;
+    --surface-blur: 0px;
+    --surface-sheen: none;
+    --card-border: 1px solid var(--border-subtle);
+    --text: #231f1a;
+    --text-muted: #5c5346;
+    --border: #786d5f;
+    --border-subtle: #e4dccf;
+    --hover: #f0e9dc;
+    --accent-ink: #ffffff;
+  }
+
+  /* 1. Lumina — Flowing Daylight (pearl canvas, aurora/sage/sky radial mesh, frosted glass cards, pill buttons) */
+  :root[data-theme="lumina"] {
+    color-scheme: light;
+    --bg: #f6f7fb;
+    --bg-image:
+      radial-gradient(at 14% 12%, rgba(251, 207, 178, 0.42) 0px, transparent 48%),
+      radial-gradient(at 86% 14%, rgba(167, 243, 208, 0.36) 0px, transparent 46%),
+      radial-gradient(at 52% 88%, rgba(186, 230, 253, 0.42) 0px, transparent 52%);
+    --surface: #ffffff;
+    --surface-raised: #ffffff;
+    --surface-subtle: #eef1f7;
+    --code-bg: #edf1f8;
+    --surface-bg: rgba(255, 255, 255, 0.74);
+    --surface-blur: 18px;
+    --surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    --card-border: 1px solid rgba(255, 255, 255, 0.62);
+    --text: #111827;
+    --text-muted: #475569;
+    --border: #64748b;
+    --border-subtle: #dce2ee;
+    --hover: #e9eef8;
+    --accent-ink: #ffffff;
+    --shadow-card: 0 10px 30px -10px rgba(15, 23, 42, 0.09), 0 2px 8px -2px rgba(15, 23, 42, 0.04), var(--surface-sheen);
+    --shadow-float: 0 18px 42px -12px rgba(15, 23, 42, 0.15), 0 4px 12px -2px rgba(15, 23, 42, 0.06), var(--surface-sheen);
+    --shadow-glow: 0 10px 28px -10px color-mix(in oklab, var(--accent) 30%, transparent);
+    --btn-bg: rgba(255, 255, 255, 0.8);
+    --btn-hover-bg: rgba(255, 255, 255, 0.96);
+    --btn-radius: var(--r-pill);
+  }
+
+  /* 2. Obsidian Flow — Dynamic Dark (velvet charcoal-indigo, aurora glow, frosted tonal cards, hairline top sheen) */
+  :root[data-theme="obsidian-flow"] {
+    color-scheme: dark;
+    --bg: #090c14;
+    --bg-image:
+      radial-gradient(at 15% 15%, rgba(79, 70, 229, 0.24) 0px, transparent 50%),
+      radial-gradient(at 84% 18%, rgba(20, 184, 166, 0.18) 0px, transparent 48%),
+      radial-gradient(at 50% 88%, rgba(139, 92, 246, 0.18) 0px, transparent 54%);
+    --surface: #121726;
+    --surface-raised: #182036;
+    --surface-subtle: #0e1320;
+    --code-bg: #0c111e;
+    --surface-bg: rgba(18, 23, 38, 0.72);
+    --surface-blur: 18px;
+    --surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    --card-border: 1px solid rgba(255, 255, 255, 0.08);
+    --text: #f3f6fc;
+    --text-muted: #a6b4cb;
+    --border: #66758f;
+    --border-subtle: #242f47;
+    --hover: #1d263d;
+    --accent-ink: #04131c;
+    --shadow-card: 0 12px 34px -10px rgba(0, 0, 0, 0.54), 0 2px 10px -2px rgba(0, 0, 0, 0.34), var(--surface-sheen);
+    --shadow-float: 0 22px 48px -12px rgba(0, 0, 0, 0.7), 0 6px 16px -4px rgba(0, 0, 0, 0.45), var(--surface-sheen);
+    --shadow-glow: 0 12px 32px -10px color-mix(in oklab, var(--accent) 34%, transparent);
+    --btn-bg: rgba(24, 32, 54, 0.76);
+    --btn-hover-bg: rgba(34, 46, 76, 0.92);
+    --btn-radius: var(--r-pill);
+  }
+
+  /* 3. Editorial Minimal — Sunlit alabaster, whisper-soft tonal separation, near-zero borders, sharp refined typography */
+  :root[data-theme="editorial-minimal"] {
+    color-scheme: light;
+    --bg: #fafaf9;
+    --bg-image: none;
+    --surface: #ffffff;
+    --surface-raised: #ffffff;
+    --surface-subtle: #f3f2ef;
+    --code-bg: #f4f4f2;
+    --surface-bg: #ffffff;
+    --surface-blur: 0px;
+    --surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    --card-border: 1px solid color-mix(in oklab, var(--border-subtle) 55%, transparent);
+    --text: #18181b;
+    --text-muted: #52525b;
+    --border: #71717a;
+    --border-subtle: #e7e5e4;
+    --hover: #f2f1ee;
+    --accent-ink: #ffffff;
+    --shadow-card: 0 1px 2px rgba(24, 24, 27, 0.04), 0 8px 24px -16px rgba(24, 24, 27, 0.08);
+    --shadow-float: 0 12px 32px -12px rgba(24, 24, 27, 0.12), 0 2px 6px rgba(24, 24, 27, 0.05);
+    --shadow-glow: 0 0 0 1px color-mix(in oklab, var(--accent) 22%, transparent);
+    --btn-bg: #f4f4f2;
+    --btn-hover-bg: #eaeae6;
+    --btn-radius: var(--r-sm);
   }
 
   :root[data-accent="teal"] { --accent: var(--accent-teal); }
@@ -117,6 +276,8 @@
     margin: 0;
     min-height: 100dvh;
     background-color: color-mix(in oklab, var(--accent) var(--canvas-mix), var(--bg));
+    background-image: var(--bg-image);
+    background-attachment: fixed;
     color: var(--text);
   }
 
@@ -162,7 +323,10 @@
   @media (forced-colors: active) {
     :root {
       --bg: Canvas;
+      --bg-image: none;
       --surface: Canvas;
+      --surface-bg: Canvas;
+      --surface-blur: 0px;
       --surface-raised: Canvas;
       --text: CanvasText;
       --text-muted: GrayText;
@@ -179,11 +343,21 @@
     box-sizing: border-box;
     min-width: 0;
     max-width: 100%;
-    background: var(--surface);
-    border: 1px solid var(--border-subtle);
+    background: var(--surface-bg);
+    border: var(--card-border);
     border-radius: var(--r-lg);
     padding: var(--sp-4);
-    box-shadow: var(--shadow-sm);
+    box-shadow: var(--shadow-card);
+    backdrop-filter: blur(var(--surface-blur));
+    -webkit-backdrop-filter: blur(var(--surface-blur));
+  }
+
+  .card {
+    background: var(--surface-bg);
+    border: var(--card-border);
+    box-shadow: var(--shadow-card);
+    backdrop-filter: blur(var(--surface-blur));
+    -webkit-backdrop-filter: blur(var(--surface-blur));
   }
 
   .mwap-btn {
@@ -195,16 +369,16 @@
     min-height: var(--touch);
     padding-inline: var(--sp-4);
     padding-block: var(--sp-2);
-    border-radius: var(--r-md);
+    border-radius: var(--btn-radius);
     border: 1px solid var(--border);
-    background: var(--surface-raised);
+    background: var(--btn-bg);
     color: var(--text);
     font-weight: 600;
     cursor: pointer;
-    transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out);
+    transition: background var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
   }
   .mwap-btn:hover:not(:disabled) {
-    background: var(--hover);
+    background: var(--btn-hover-bg);
   }
   .mwap-btn:disabled {
     opacity: 0.55;
@@ -214,6 +388,7 @@
     background: var(--accent);
     color: var(--accent-ink);
     border-color: transparent;
+    box-shadow: var(--shadow-glow);
   }
   .mwap-btn-primary:hover:not(:disabled) {
     background: color-mix(in oklab, var(--accent) 88%, var(--text));
@@ -260,10 +435,12 @@
     max-height: calc(100dvh - 32px);
     padding: 0;
     border-radius: var(--r-lg);
-    border: 1px solid var(--border);
-    background: var(--surface);
+    border: var(--card-border);
+    background: var(--surface-bg);
     color: var(--text);
-    box-shadow: var(--shadow-md);
+    box-shadow: var(--shadow-float);
+    backdrop-filter: blur(var(--surface-blur));
+    -webkit-backdrop-filter: blur(var(--surface-blur));
     overflow: hidden;
   }
   dialog.mwap-dlg::backdrop {
@@ -296,33 +473,47 @@
   .mwap-shell {
     display: grid;
     min-height: 100dvh;
+    grid-template-columns: 1fr;
+  }
+  .mwap-shell[data-chrome="left-rail"] {
     grid-template-columns: 240px minmax(0, 1fr);
   }
   .mwap-sidebar {
     position: sticky;
     inset-block-start: 0;
     height: 100dvh;
-    display: flex;
+    display: none;
     flex-direction: column;
     gap: var(--sp-3);
     padding: var(--sp-4);
-    background: var(--surface);
+    background: var(--surface-bg);
     border-inline-end: 1px solid var(--border-subtle);
+    backdrop-filter: blur(var(--surface-blur));
+    -webkit-backdrop-filter: blur(var(--surface-blur));
     z-index: var(--z-nav);
+  }
+  .mwap-shell[data-chrome="left-rail"] .mwap-sidebar {
+    display: flex;
   }
   .mwap-main {
     min-width: 0;
     padding: var(--sp-5);
     padding-block-end: calc(var(--sp-5) + var(--safe-bottom));
   }
+  .mwap-shell[data-chrome="minimal"] .mwap-main {
+    padding: var(--sp-3) var(--sp-4);
+    padding-block-end: calc(var(--sp-4) + var(--safe-bottom));
+  }
   .mwap-bottom-nav {
     display: none;
   }
 
   @media (max-width: 820px) {
-    .mwap-shell {
+    .mwap-shell,
+    .mwap-shell[data-chrome="left-rail"] {
       grid-template-columns: 1fr;
     }
+    .mwap-shell[data-chrome="left-rail"] .mwap-sidebar,
     .mwap-sidebar {
       display: none;
     }
@@ -339,8 +530,10 @@
       align-items: center;
       padding-block: var(--sp-2);
       padding-block-end: calc(var(--sp-2) + var(--safe-bottom));
-      background: var(--surface);
+      background: var(--surface-bg);
       border-top: 1px solid var(--border-subtle);
+      backdrop-filter: blur(var(--surface-blur));
+      -webkit-backdrop-filter: blur(var(--surface-blur));
       z-index: var(--z-nav);
     }
   }

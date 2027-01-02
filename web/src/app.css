@@ -29,10 +29,12 @@
 	}
 
 	.card {
-		background: var(--surface);
-		border: 1px solid var(--border-subtle);
+		background: var(--surface-bg);
+		border: var(--card-border);
 		border-radius: var(--radius);
-		box-shadow: var(--shadow);
+		box-shadow: var(--shadow-card);
+		backdrop-filter: blur(var(--surface-blur));
+		-webkit-backdrop-filter: blur(var(--surface-blur));
 		padding: 1rem;
 	}
 
@@ -43,18 +45,18 @@
 		gap: 0.45rem;
 		min-height: var(--touch);
 		padding: 0.55rem 1rem;
-		border-radius: var(--r-md);
+		border-radius: var(--btn-radius);
 		border: 1px solid var(--border);
-		background: var(--surface-raised);
+		background: var(--btn-bg);
 		color: var(--text);
 		font-weight: 600;
 		text-decoration: none;
 		cursor: pointer;
-		transition: background var(--dur-fast) var(--ease-out), transform 0.08s ease;
+		transition: background var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform 0.08s ease;
 	}
 
 	.btn:hover:not(:disabled) {
-		background: var(--hover);
+		background: var(--btn-hover-bg);
 	}
 
 	.btn:active {

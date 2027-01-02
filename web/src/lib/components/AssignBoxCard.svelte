@@ -520,8 +520,10 @@
 	.items-section {
 		padding: 0.65rem 0.75rem;
 		border-radius: var(--r-md);
-		background: var(--surface-subtle);
-		border: 1px solid var(--border-subtle);
+		background: var(--surface-bg);
+		border: var(--card-border);
+		backdrop-filter: blur(var(--surface-blur));
+		-webkit-backdrop-filter: blur(var(--surface-blur));
 	}
 	.pending-item-list {
 		display: flex;
@@ -569,8 +571,8 @@
 		text-align: left;
 		padding: 0.5rem 0.65rem;
 		border-radius: var(--r-md);
-		border: 1px solid var(--border);
-		background: var(--surface-raised);
+		border: var(--card-border);
+		background: var(--surface-bg);
 		color: var(--text);
 		cursor: pointer;
 	}

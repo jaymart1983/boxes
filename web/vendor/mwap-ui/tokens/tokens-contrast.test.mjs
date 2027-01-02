@@ -16,6 +16,20 @@ function parseLightDarkTokens(source) {
   return tokens;
 }
 
+function parseThemeBlock(source, themeId) {
+  const re = new RegExp(`:root\\[data-theme="${themeId}"\\]\\s*\\{([\\s\\S]*?)\\}`, 'm');
+  const match = source.match(re);
+  assert.ok(match, `Missing :root[data-theme="${themeId}"] block in tokens.css`);
+  const block = match[1];
+  const modeMatch = block.match(/color-scheme:\s*(light|dark)/);
+  assert.ok(modeMatch, `Theme ${themeId} must declare color-scheme: light|dark`);
+  const hexTokens = {};
+  for (const m of block.matchAll(/(--[a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;/g)) {
+    hexTokens[m[1]] = m[2].toLowerCase();
+  }
+  return { mode: modeMatch[1], block, hexTokens };
+}
+
 function hexToRgb(hex) {
   const n = parseInt(hex.slice(1), 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
@@ -46,6 +60,26 @@ test('declares canonical @layer cascade order', () => {
 test('avoids global * reset and avoids oklch neutral color-mix', () => {
   assert.doesNotMatch(css, /^\s*\*\s*\{/m, 'must not define a global * reset');
   assert.doesNotMatch(css, /color-mix\(\s*in\s+oklch/i, 'must use color-mix(in oklab, ...)');
+});
+
+test('declares all v0.15.0 material depth, flowing canvas, and surface tokens', () => {
+  for (const tok of [
+    '--bg-image',
+    '--surface-bg',
+    '--surface-blur',
+    '--surface-sheen',
+    '--card-border',
+    '--shadow-card',
+    '--shadow-float',
+    '--shadow-glow',
+    '--btn-bg',
+    '--btn-hover-bg',
+    '--btn-radius'
+  ]) {
+    assert.ok(css.includes(`${tok}:`), `tokens.css missing material token ${tok}`);
+  }
+  assert.match(css, /background-image:\s*var\(--bg-image\)/);
+  assert.match(css, /backdrop-filter:\s*blur\(var\(--surface-blur\)\)/);
 });
 
 test('all text and accent tokens satisfy WCAG 2.1 AA contrast (>= 4.5:1) in light and dark', () => {
@@ -82,6 +116,53 @@ test('all text and accent tokens satisfy WCAG 2.1 AA contrast (>= 4.5:1) in ligh
       assert.ok(
         ratio >= 4.5,
         `${mode}: --${status} on --${status}-bg contrast ${ratio.toFixed(2)} < 4.5`
+      );
+    }
+  }
+});
+
+test('all theme presets (warm-parchment, lumina, obsidian-flow, editorial-minimal) satisfy WCAG 2.1 AA contrast', () => {
+  const baseTokens = parseLightDarkTokens(css);
+  const presets = [
+    { id: 'warm-parchment', expectedMode: 'light', expectedBg: '#fbf8f2', expectsBlur: false },
+    { id: 'lumina', expectedMode: 'light', expectedBg: '#f6f7fb', expectsBlur: true },
+    { id: 'obsidian-flow', expectedMode: 'dark', expectedBg: '#090c14', expectsBlur: true },
+    { id: 'editorial-minimal', expectedMode: 'light', expectedBg: '#fafaf9', expectsBlur: false }
+  ];
+
+  for (const preset of presets) {
+    const parsed = parseThemeBlock(css, preset.id);
+    assert.equal(parsed.mode, preset.expectedMode, `${preset.id} color-scheme mismatch`);
+    assert.equal(parsed.hexTokens['--bg'], preset.expectedBg, `${preset.id} --bg mismatch`);
+
+    if (preset.expectsBlur) {
+      assert.match(parsed.block, /--surface-blur:\s*(1[6-9]|20)px/, `${preset.id} must configure 16-20px --surface-blur`);
+      assert.match(parsed.block, /--bg-image:\s*radial-gradient\(/, `${preset.id} must configure radial-gradient --bg-image`);
+    }
+
+    for (const fg of ['--text', '--text-muted']) {
+      for (const bg of ['--bg', '--surface']) {
+        const ratio = contrastRatio(parsed.hexTokens[fg], parsed.hexTokens[bg]);
+        assert.ok(
+          ratio >= 4.5,
+          `${preset.id}: ${fg} (${parsed.hexTokens[fg]}) on ${bg} (${parsed.hexTokens[bg]}) contrast ${ratio.toFixed(2)} < 4.5`
+        );
+      }
+    }
+
+    const borderRatio = contrastRatio(parsed.hexTokens['--border'], parsed.hexTokens['--surface']);
+    assert.ok(
+      borderRatio >= 3.0,
+      `${preset.id}: --border (${parsed.hexTokens['--border']}) vs --surface (${parsed.hexTokens['--surface']}) contrast ${borderRatio.toFixed(2)} < 3.0`
+    );
+
+    const accentInk = parsed.hexTokens['--accent-ink'];
+    for (const accent of ['--accent-teal', '--accent-blue', '--accent-violet', '--accent-emerald', '--accent-amber', '--accent-rose']) {
+      const accentColor = baseTokens[accent][parsed.mode];
+      const ratio = contrastRatio(accentColor, accentInk);
+      assert.ok(
+        ratio >= 4.5,
+        `${preset.id}: ${accent} (${accentColor}) vs --accent-ink (${accentInk}) contrast ${ratio.toFixed(2)} < 4.5`
       );
     }
   }
