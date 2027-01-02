@@ -295,7 +295,7 @@ test('ProfileMenu renders non-interactive version footer with /auth/config disco
   const shellSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AppShell.svelte'), 'utf8');
   const apiSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'api.ts'), 'utf8');
 
-  assert.match(apiSrc, /export const PLATFORM_VERSION = 'v0\.14\.0'/);
+  assert.match(apiSrc, /export const PLATFORM_VERSION = 'v0\.15\.0'/);
   assert.match(apiSrc, /platform_version\?:\s*string/);
   assert.match(apiSrc, /app_commit\?:\s*string/);
   assert.match(menuSrc, /version\?:\s*string/);
@@ -465,4 +465,300 @@ test('AiChatComposer implements floating double-ring pill, +, model selector, We
   // Wired into AiThreadPanel
   assert.match(threadSrc, /import AiChatComposer/);
   assert.match(threadSrc, /<AiChatComposer/);
+});
+
+test('FlowBuilder pure helpers implement grid snap, alignment guides, magnetic port snap, edge guards, and autoLayoutFlow', async () => {
+  const flow = await import('../src/lib/flow.ts');
+  const builderSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'FlowBuilder.svelte'), 'utf8');
+  const indexSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'index.ts'), 'utf8');
+
+  // Exports
+  assert.match(indexSrc, /default as FlowBuilder/);
+  assert.match(indexSrc, /autoLayoutFlow/);
+  assert.match(indexSrc, /computeAlignmentSnap/);
+  assert.match(indexSrc, /findNearestInputPort/);
+  assert.match(indexSrc, /type FlowNode/);
+  assert.match(indexSrc, /type FlowEdge/);
+  assert.match(indexSrc, /type FlowPort/);
+  assert.match(indexSrc, /type FlowNodeTypeDef/);
+  assert.match(indexSrc, /type FlowGraph/);
+
+  // 1. Grid snapping + pointer-to-canvas transform
+  assert.equal(flow.snapToGrid(29, 20, true), 20);
+  assert.equal(flow.snapToGrid(31, 20, true), 40);
+  assert.equal(flow.snapToGrid(31.4, 20, false), 31);
+  const pt = flow.clientToCanvasPoint(250, 170, { left: 50, top: 20 }, 40, 30, 0.8);
+  assert.equal(pt.x, (250 - 50 - 40) / 0.8);
+  assert.equal(pt.y, (170 - 20 - 30) / 0.8);
+
+  // 2. Smart alignment guides within 8px (edges & centers) + grid fallback outside threshold
+  const peer = { id: 'p1', kind: 'input', title: 'Peer', x: 100, y: 200, width: 240, height: 80 };
+  const aligned = flow.computeAlignmentSnap(
+    { id: 'd1', x: 106, y: 315, width: 240, height: 80 },
+    [peer],
+    { threshold: 8, gridSize: 20, snapGrid: true }
+  );
+  assert.equal(aligned.x, 100, 'should magnetically align X left edge within 8px');
+  assert.equal(aligned.y, 320, 'unaligned Y axis should snap to 20px grid');
+  assert.equal(aligned.guides.length, 1);
+  assert.equal(aligned.guides[0].axis, 'x');
+  assert.equal(aligned.guides[0].pos, 100);
+
+  // Center-to-center alignment on Y within 8px
+  const centerAligned = flow.computeAlignmentSnap(
+    { id: 'd1', x: 423, y: 194, width: 200, height: 100 }, // peer center Y=240; drag center Y=244 -> diff 4px
+    [peer],
+    { threshold: 8, gridSize: 20, snapGrid: true }
+  );
+  assert.equal(centerAligned.y, 190, 'should align vertical centers (190 + 50 === 200 + 40)');
+  assert.equal(centerAligned.x, 420, 'unaligned X should snap to 20px grid');
+  assert.ok(centerAligned.guides.some((g) => g.axis === 'y' && g.pos === 240));
+
+  // 3. Magnetic wire-port snapping (36px radius, nearest match, port type compatibility)
+  const types = [
+    { kind: 'src', label: 'Source', inputs: [], outputs: [{ id: 'num_out', type: 'number' }] },
+    { kind: 'dst_num', label: 'Num', inputs: [{ id: 'num_in', type: 'number' }], outputs: [] },
+    { kind: 'dst_str', label: 'Str', inputs: [{ id: 'str_in', type: 'string' }], outputs: [] }
+  ];
+  const graph = {
+    nodes: [
+      { id: 's', kind: 'src', title: 'S', x: 40, y: 100, width: 200, height: 80 },
+      { id: 'a', kind: 'dst_num', title: 'A', x: 400, y: 100, width: 200, height: 80 }, // input center (400, 140)
+      { id: 'b', kind: 'dst_num', title: 'B', x: 400, y: 220, width: 200, height: 80 }, // input center (400, 260)
+      { id: 'c', kind: 'dst_str', title: 'C', x: 400, y: 100, width: 200, height: 80 }  // incompatible type
+    ],
+    edges: []
+  };
+
+  // Within 36px of node A input (400, 140) -> distance 25px, skips incompatible C
+  const snapNear = flow.findNearestInputPort(
+    { x: 380, y: 155 },
+    { nodeId: 's', portId: 'num_out', port: { id: 'num_out', type: 'number' } },
+    graph,
+    types,
+    36
+  );
+  assert.ok(snapNear, 'expected magnetic match within 36px');
+  assert.equal(snapNear.nodeId, 'a');
+  assert.equal(snapNear.portId, 'num_in');
+  assert.equal(snapNear.x, 400);
+  assert.equal(snapNear.y, 140);
+
+  // Outside 36px radius -> null
+  const snapFar = flow.findNearestInputPort(
+    { x: 350, y: 140 },
+    { nodeId: 's', portId: 'num_out', port: { id: 'num_out', type: 'number' } },
+    graph,
+    types,
+    36
+  );
+  assert.equal(snapFar, null, 'expected no snap outside 36px radius');
+
+  // 4. Self-loop, duplicate, and incompatible port guards
+  assert.deepEqual(flow.canAddEdge(graph, { from: 's', to: 's' }, types), { ok: false, reason: 'self_loop' });
+  assert.deepEqual(flow.canAddEdge(graph, { from: 's', fromPort: 'num_out', to: 'c', toPort: 'str_in' }, types), {
+    ok: false,
+    reason: 'incompatible_port'
+  });
+  assert.equal(flow.canAddEdge(graph, { from: 's', fromPort: 'num_out', to: 'a', toPort: 'num_in' }, types).ok, true);
+
+  const withEdge = {
+    ...graph,
+    edges: [{ id: 'e1', from: 's', fromPort: 'num_out', to: 'a', toPort: 'num_in' }]
+  };
+  assert.deepEqual(flow.canAddEdge(withEdge, { from: 's', fromPort: 'num_out', to: 'a', toPort: 'num_in' }, types), {
+    ok: false,
+    reason: 'duplicate'
+  });
+
+  // 5. Horizontal DAG autoLayoutFlow (left-to-right columns, grid-snapped, cycle-safe, immutable)
+  const messy = {
+    nodes: [
+      { id: 'out', kind: 'output', title: 'Out', x: 11, y: 17 },
+      { id: 'mid', kind: 'formula', title: 'Mid', x: 505, y: 99 },
+      { id: 'in1', kind: 'input', title: 'In 1', x: 900, y: 400 },
+      { id: 'in2', kind: 'input', title: 'In 2', x: 800, y: 50 }
+    ],
+    edges: [
+      { id: 'e1', from: 'in1', to: 'mid' },
+      { id: 'e2', from: 'in2', to: 'mid' },
+      { id: 'e3', from: 'mid', to: 'out' }
+    ]
+  };
+  const laid = flow.autoLayoutFlow(messy, { gridSize: 20 });
+  assert.equal(messy.nodes[0].x, 11, 'autoLayoutFlow must not mutate original graph');
+  const byId = new Map(laid.nodes.map((n) => [n.id, n]));
+  assert.ok(byId.get('in1').x < byId.get('mid').x, 'inputs should be left of middle layer');
+  assert.ok(byId.get('mid').x < byId.get('out').x, 'middle layer should be left of output');
+  for (const n of laid.nodes) {
+    assert.equal(n.x % 20, 0, `node ${n.id} x=${n.x} must snap to 20px grid`);
+    assert.equal(n.y % 20, 0, `node ${n.id} y=${n.y} must snap to 20px grid`);
+  }
+
+  // Cycle safety
+  const cyclic = {
+    nodes: [
+      { id: 'x', kind: 'rule', title: 'X', x: 0, y: 0 },
+      { id: 'y', kind: 'rule', title: 'Y', x: 0, y: 0 }
+    ],
+    edges: [
+      { id: 'c1', from: 'x', to: 'y' },
+      { id: 'c2', from: 'y', to: 'x' }
+    ]
+  };
+  const laidCyclic = flow.autoLayoutFlow(cyclic, { gridSize: 20 });
+  assert.equal(laidCyclic.nodes.length, 2);
+
+  // 6. FlowBuilder.svelte component contract (28px port hits, alignment guides, magnetic snap, wire delete, zero @html)
+  assert.match(builderSrc, /data-mwap-flow-builder/);
+  assert.match(builderSrc, /\.flow-port-hit\s*\{[^}]*width:\s*28px;[^}]*height:\s*28px;/s);
+  assert.match(builderSrc, /portSnapRadius\s*=\s*DEFAULT_PORT_SNAP_RADIUS/);
+  assert.match(builderSrc, /flow-align-guide/);
+  assert.match(builderSrc, /flow-snap-halo/);
+  assert.match(builderSrc, /aria-label="Delete wire"/);
+  assert.match(builderSrc, /e\.key === 'Backspace' \|\| e\.key === 'Delete'/);
+  assert.doesNotMatch(builderSrc, /\{@html\b|\.innerHTML\b|\.outerHTML\b|insertAdjacentHTML\b/);
+});
+
+test('FlowBuilder multi-tab helpers implement tab creation, rename, toggle enabled, safe delete with fallback, and locked guard', async () => {
+  const flow = await import('../src/lib/flow.ts');
+  const builderSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'FlowBuilder.svelte'), 'utf8');
+  const indexSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'index.ts'), 'utf8');
+
+  // Exports
+  assert.match(indexSrc, /type FlowTab/);
+  assert.match(indexSrc, /createFlowTab/);
+  assert.match(indexSrc, /renameFlowTab/);
+  assert.match(indexSrc, /toggleFlowTabEnabled/);
+  assert.match(indexSrc, /deleteFlowTab/);
+  assert.match(indexSrc, /updateFlowTabGraph/);
+  assert.match(indexSrc, /resolveActiveFlowTab/);
+
+  // 1. Tab creation with unique IDs and names
+  const lockedTab = flow.createFlowTab([], {
+    id: 'main',
+    name: 'Main Cashflow',
+    enabled: true,
+    locked: true,
+    kind: 'core'
+  });
+  const tab2 = flow.createFlowTab([lockedTab], { name: 'Side Hustle' });
+  const tab3 = flow.createFlowTab([lockedTab, tab2]);
+  assert.equal(lockedTab.id, 'main');
+  assert.equal(lockedTab.locked, true);
+  assert.equal(tab2.name, 'Side Hustle');
+  assert.equal(tab2.enabled, true);
+  assert.equal(tab3.name, 'Flow 3');
+  assert.notEqual(tab2.id, tab3.id);
+
+  let tabs = [lockedTab, tab2, tab3];
+
+  // 2. Rename tab (valid rename + empty string guard)
+  tabs = flow.renameFlowTab(tabs, tab2.id, '  Tax Reserve  ');
+  assert.equal(tabs[1].name, 'Tax Reserve');
+  const unchanged = flow.renameFlowTab(tabs, tab2.id, '   ');
+  assert.equal(unchanged[1].name, 'Tax Reserve', 'whitespace-only rename must be ignored');
+
+  // 3. Toggle enabled (unlocked tab toggles; locked tab refuses toggle)
+  tabs = flow.toggleFlowTabEnabled(tabs, tab2.id);
+  assert.equal(tabs[1].enabled, false);
+  tabs = flow.toggleFlowTabEnabled(tabs, tab2.id, true);
+  assert.equal(tabs[1].enabled, true);
+  const lockedAttempt = flow.toggleFlowTabEnabled(tabs, lockedTab.id, false);
+  assert.equal(lockedAttempt[0].enabled, true, 'locked tab must not be disabled');
+
+  // 4. Safe delete of non-locked tab + fallback active tab selection
+  const delRes = flow.deleteFlowTab(tabs, tab2.id, tab2.id);
+  assert.equal(delRes.deleted, true);
+  assert.equal(delRes.tabs.length, 2);
+  assert.equal(delRes.activeTabId, tab3.id, 'deleting active middle tab falls back to adjacent tab');
+
+  // Deleting last tab in list falls back to preceding tab
+  const delLast = flow.deleteFlowTab(delRes.tabs, tab3.id, tab3.id);
+  assert.equal(delLast.deleted, true);
+  assert.equal(delLast.tabs.length, 1);
+  assert.equal(delLast.activeTabId, lockedTab.id);
+
+  // 5. Locked tab guard refuses deletion
+  const lockedDel = flow.deleteFlowTab(delLast.tabs, lockedTab.id, lockedTab.id);
+  assert.equal(lockedDel.deleted, false);
+  assert.equal(lockedDel.tabs.length, 1);
+  assert.equal(lockedDel.activeTabId, lockedTab.id);
+
+  // 6. Active tab resolution + graph update immutability
+  assert.equal(flow.resolveActiveFlowTab(tabs, 'missing')?.id, lockedTab.id);
+  const updatedGraph = { nodes: [{ id: 'n1', kind: 'input', title: 'N1', x: 40, y: 40 }], edges: [] };
+  const afterGraph = flow.updateFlowTabGraph(tabs, tab2.id, updatedGraph);
+  assert.equal(afterGraph[1].graph.nodes.length, 1);
+  assert.equal(tabs[1].graph.nodes.length, 0, 'original tabs array must remain immutable');
+
+  // 7. FlowBuilder.svelte multi-tab UI contract
+  assert.match(builderSrc, /tabs = \$bindable<FlowTab\[\] \| undefined>\(undefined\)/);
+  assert.match(builderSrc, /activeTabId = \$bindable<string>\(''\)/);
+  assert.match(builderSrc, /tabBarPosition = 'top'/);
+  assert.match(builderSrc, /allowAddTab = true/);
+  assert.match(builderSrc, /onCreateTab\?:/);
+  assert.match(builderSrc, /onRenameTab\?:/);
+  assert.match(builderSrc, /onToggleTabEnabled\?:/);
+  assert.match(builderSrc, /onDeleteTab\?:/);
+  assert.match(builderSrc, /onTestRun\?:/);
+  assert.match(builderSrc, /role="tablist"/);
+  assert.match(builderSrc, /class="flow-tab-dot"/);
+  assert.match(builderSrc, /\{#if !tab\.locked\}/);
+  assert.match(builderSrc, /aria-label="Add new flow tab"/);
+});
+
+test('v0.15.0 dynamic theme presets, prepaint.js status bar sync, AppearanceSettingsPanel, and AppShell data-chrome layouts', () => {
+  const prepaintSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'tokens', 'prepaint.js'), 'utf8');
+  const themeSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'theme.svelte.ts'), 'utf8');
+  const appearanceSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AppearanceSettingsPanel.svelte'), 'utf8');
+  const shellSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'components', 'AppShell.svelte'), 'utf8');
+  const indexSrc = fs.readFileSync(path.join(srcRoot, 'lib', 'index.ts'), 'utf8');
+
+  // Exports from index.ts
+  assert.match(indexSrc, /AppearanceSettingsPanel/);
+  assert.match(indexSrc, /THEME_PRESETS/);
+  assert.match(indexSrc, /CHROME_LAYOUTS/);
+  assert.match(indexSrc, /type ThemePreset/);
+  assert.match(indexSrc, /type ChromeLayout/);
+
+  // prepaint.js supports all 6 themes + status bar theme-color + 4 data-chrome layouts
+  for (const [id, color] of [
+    ['warm-parchment', '#fbf8f2'],
+    ['light', '#f5f6f8'],
+    ['dark', '#0b1220'],
+    ['lumina', '#f6f7fb'],
+    ['obsidian-flow', '#090c14'],
+    ['editorial-minimal', '#fafaf9']
+  ]) {
+    assert.ok(prepaintSrc.includes(`'${id}'`), `prepaint.js missing theme ${id}`);
+    assert.ok(prepaintSrc.includes(color), `prepaint.js missing status color ${color} for ${id}`);
+    assert.ok(themeSrc.includes(`id: '${id}'`), `theme.svelte.ts missing THEME_PRESETS entry ${id}`);
+  }
+  assert.match(prepaintSrc, /meta\[name="theme-color"\]/);
+  assert.match(prepaintSrc, /dataset\.theme/);
+  assert.match(prepaintSrc, /dataset\.chrome/);
+  assert.match(prepaintSrc, /top-bar\|floating-pill\|left-rail\|minimal/);
+
+  // themeStore persists mwap-theme and mwap-chrome
+  assert.match(themeSrc, /mwap-theme/);
+  assert.match(themeSrc, /mwap-chrome/);
+  assert.match(themeSrc, /setTheme/);
+  assert.match(themeSrc, /setChrome/);
+
+  // AppearanceSettingsPanel renders live theme swatches + chrome wireframes with zero @html
+  assert.match(appearanceSrc, /data-mwap-appearance-panel/);
+  assert.match(appearanceSrc, /THEME_PRESETS/);
+  assert.match(appearanceSrc, /CHROME_LAYOUTS/);
+  assert.match(appearanceSrc, /data-theme-option=\{preset\.id\}/);
+  assert.match(appearanceSrc, /data-chrome-option=\{layout\.id\}/);
+  assert.doesNotMatch(appearanceSrc, /\{@html\b|\.innerHTML\b|\.outerHTML\b|insertAdjacentHTML\b/);
+
+  // AppShell wires data-chrome and supports all 4 chrome layouts cleanly
+  assert.match(shellSrc, /chrome\?:\s*ChromeLayout/);
+  assert.match(shellSrc, /data-chrome=\{effectiveChrome\}/);
+  assert.match(shellSrc, /data-chrome="floating-pill"/);
+  assert.match(shellSrc, /data-chrome="left-rail"/);
+  assert.match(shellSrc, /data-chrome="minimal"/);
+  assert.match(shellSrc, /backdrop-filter:\s*blur\(var\(--surface-blur/);
 });

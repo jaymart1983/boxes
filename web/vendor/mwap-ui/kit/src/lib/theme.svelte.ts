@@ -1,7 +1,122 @@
-// Reactive theme store synced with <meta name="color-scheme">, localStorage, and cross-tab storage events.
+// Reactive theme & movable chrome store synced with data-theme, data-chrome,
+// <meta name="color-scheme">, <meta name="theme-color">, localStorage, and cross-tab storage events.
 
 export type SchemePref = 'system' | 'light' | 'dark';
 export type AccentPreset = 'teal' | 'blue' | 'violet' | 'emerald' | 'amber' | 'rose';
+export type ThemePreset =
+	| 'lumina'
+	| 'obsidian-flow'
+	| 'editorial-minimal'
+	| 'warm-parchment'
+	| 'light'
+	| 'dark';
+export type ChromeLayout = 'top-bar' | 'floating-pill' | 'left-rail' | 'minimal';
+
+export interface ThemePresetDef {
+	id: ThemePreset;
+	label: string;
+	subtitle: string;
+	mode: 'light' | 'dark';
+	statusColor: string;
+	previewBg: string;
+	previewSurface: string;
+	previewAccent: string;
+	frosted?: boolean;
+}
+
+export interface ChromeLayoutDef {
+	id: ChromeLayout;
+	label: string;
+	description: string;
+}
+
+export const THEME_PRESETS: ReadonlyArray<ThemePresetDef> = [
+	{
+		id: 'lumina',
+		label: 'Lumina',
+		subtitle: 'Flowing daylight aurora with frosted glass cards',
+		mode: 'light',
+		statusColor: '#f6f7fb',
+		previewBg: 'radial-gradient(circle at 20% 20%, #fbcbb2 0%, #f6f7fb 52%, #bae6fd 100%)',
+		previewSurface: 'rgba(255, 255, 255, 0.82)',
+		previewAccent: '#0f766e',
+		frosted: true
+	},
+	{
+		id: 'obsidian-flow',
+		label: 'Obsidian Flow',
+		subtitle: 'Velvet dark indigo aurora with translucent depth',
+		mode: 'dark',
+		statusColor: '#090c14',
+		previewBg: 'radial-gradient(circle at 20% 20%, #312e81 0%, #090c14 58%, #134e4a 100%)',
+		previewSurface: 'rgba(18, 23, 38, 0.82)',
+		previewAccent: '#2dd4bf',
+		frosted: true
+	},
+	{
+		id: 'editorial-minimal',
+		label: 'Editorial Minimal',
+		subtitle: 'Crisp sunlit alabaster, whisper-soft borders',
+		mode: 'light',
+		statusColor: '#fafaf9',
+		previewBg: '#fafaf9',
+		previewSurface: '#ffffff',
+		previewAccent: '#18181b'
+	},
+	{
+		id: 'warm-parchment',
+		label: 'Warm Parchment',
+		subtitle: 'Warm paper canvas with classic editorial tones',
+		mode: 'light',
+		statusColor: '#fbf8f2',
+		previewBg: '#fbf8f2',
+		previewSurface: '#fffdf9',
+		previewAccent: '#b45309'
+	},
+	{
+		id: 'light',
+		label: 'Classic Light',
+		subtitle: 'Crisp solid surfaces with neutral daylight slate',
+		mode: 'light',
+		statusColor: '#f5f6f8',
+		previewBg: '#f5f6f8',
+		previewSurface: '#ffffff',
+		previewAccent: '#1d4ed8'
+	},
+	{
+		id: 'dark',
+		label: 'Classic Dark',
+		subtitle: 'Deep midnight slate with crisp contrast',
+		mode: 'dark',
+		statusColor: '#0b1220',
+		previewBg: '#0b1220',
+		previewSurface: '#131c2e',
+		previewAccent: '#60a5fa'
+	}
+];
+
+export const CHROME_LAYOUTS: ReadonlyArray<ChromeLayoutDef> = [
+	{
+		id: 'top-bar',
+		label: 'Top Bar',
+		description: 'Classic sticky horizontal navigation bar'
+	},
+	{
+		id: 'floating-pill',
+		label: 'Floating Pill',
+		description: 'Detached translucent rounded pill header'
+	},
+	{
+		id: 'left-rail',
+		label: 'Left Rail',
+		description: 'Vertical sidebar rail on desktop, compact mobile nav'
+	},
+	{
+		id: 'minimal',
+		label: 'Minimal',
+		description: 'Ultra-quiet slim header maximizing viewport space'
+	}
+];
 
 export const ACCENT_PRESETS: ReadonlyArray<{ id: AccentPreset; label: string; light: string; dark: string }> = [
 	{ id: 'teal', label: 'Teal', light: '#0f766e', dark: '#2dd4bf' },
@@ -13,6 +128,8 @@ export const ACCENT_PRESETS: ReadonlyArray<{ id: AccentPreset; label: string; li
 ];
 
 const VALID_ACCENTS = new Set<string>(ACCENT_PRESETS.map((p) => p.id));
+const THEME_MAP = new Map<string, ThemePresetDef>(THEME_PRESETS.map((t) => [t.id, t]));
+const VALID_CHROMES = new Set<string>(CHROME_LAYOUTS.map((c) => c.id));
 
 function readStoredScheme(): SchemePref {
 	try {
@@ -22,6 +139,26 @@ function readStoredScheme(): SchemePref {
 		// Ignore blocked storage.
 	}
 	return 'system';
+}
+
+function readStoredTheme(): ThemePreset | '' {
+	try {
+		const raw = localStorage.getItem('mwap-theme');
+		if (raw && THEME_MAP.has(raw)) return raw as ThemePreset;
+	} catch {
+		// Ignore blocked storage.
+	}
+	return '';
+}
+
+function readStoredChrome(): ChromeLayout {
+	try {
+		const raw = localStorage.getItem('mwap-chrome');
+		if (raw && VALID_CHROMES.has(raw)) return raw as ChromeLayout;
+	} catch {
+		// Ignore blocked storage.
+	}
+	return 'top-bar';
 }
 
 function readStoredAccent(): AccentPreset {
@@ -44,18 +181,46 @@ function readStoredCanvasMix(): number {
 	return 0;
 }
 
-function applyToDocument(scheme: SchemePref, accent: AccentPreset, canvasMix: number) {
+function applyToDocument(
+	scheme: SchemePref,
+	theme: ThemePreset | '',
+	chrome: ChromeLayout,
+	accent: AccentPreset,
+	canvasMix: number
+) {
 	if (typeof document === 'undefined') return;
+	const root = document.documentElement;
+	const presetDef = theme ? THEME_MAP.get(theme) : undefined;
+
+	if (presetDef) {
+		root.dataset.theme = presetDef.id;
+	} else {
+		delete root.dataset.theme;
+	}
+
+	root.dataset.chrome = chrome;
+	root.dataset.accent = accent;
+	root.style.setProperty('--canvas-mix', `${canvasMix}%`);
+
 	const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]');
 	if (meta) {
-		meta.content = scheme === 'system' ? 'light dark' : scheme;
+		meta.content = presetDef ? presetDef.mode : scheme === 'system' ? 'light dark' : scheme;
 	}
-	document.documentElement.dataset.accent = accent;
-	document.documentElement.style.setProperty('--canvas-mix', `${canvasMix}%`);
+
+	const themeColorMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+	if (themeColorMeta) {
+		if (presetDef) {
+			themeColorMeta.content = presetDef.statusColor;
+		} else {
+			themeColorMeta.content = scheme === 'dark' ? '#0b1220' : '#f5f6f8';
+		}
+	}
 }
 
 export function createThemeStore() {
 	let scheme = $state<SchemePref>('system');
+	let theme = $state<ThemePreset | ''>('');
+	let chrome = $state<ChromeLayout>('top-bar');
 	let accent = $state<AccentPreset>('teal');
 	let canvasMix = $state<number>(0);
 	let systemDark = $state<boolean>(false);
@@ -63,9 +228,11 @@ export function createThemeStore() {
 	function init(): () => void {
 		if (typeof window === 'undefined') return () => {};
 		scheme = readStoredScheme();
+		theme = readStoredTheme();
+		chrome = readStoredChrome();
 		accent = readStoredAccent();
 		canvasMix = readStoredCanvasMix();
-		applyToDocument(scheme, accent, canvasMix);
+		applyToDocument(scheme, theme, chrome, accent, canvasMix);
 
 		const mq = window.matchMedia('(prefers-color-scheme: dark)');
 		systemDark = mq.matches;
@@ -75,11 +242,20 @@ export function createThemeStore() {
 		mq.addEventListener('change', onMedia);
 
 		const onStorage = (e: StorageEvent) => {
-			if (e.key === 'color-scheme' || e.key === 'mwap-accent' || e.key === 'mwap-canvas-mix' || e.key === null) {
+			if (
+				e.key === 'color-scheme' ||
+				e.key === 'mwap-theme' ||
+				e.key === 'mwap-chrome' ||
+				e.key === 'mwap-accent' ||
+				e.key === 'mwap-canvas-mix' ||
+				e.key === null
+			) {
 				scheme = readStoredScheme();
+				theme = readStoredTheme();
+				chrome = readStoredChrome();
 				accent = readStoredAccent();
 				canvasMix = readStoredCanvasMix();
-				applyToDocument(scheme, accent, canvasMix);
+				applyToDocument(scheme, theme, chrome, accent, canvasMix);
 			}
 		};
 		window.addEventListener('storage', onStorage);
@@ -92,7 +268,10 @@ export function createThemeStore() {
 
 	function setScheme(next: SchemePref) {
 		scheme = next;
+		// When explicitly choosing system/light/dark scheme, clear custom theme override so light-dark works cleanly.
+		theme = '';
 		try {
+			localStorage.removeItem('mwap-theme');
 			if (next === 'system') {
 				localStorage.removeItem('color-scheme');
 			} else {
@@ -101,7 +280,36 @@ export function createThemeStore() {
 		} catch {
 			// Apply even if storage is unavailable.
 		}
-		applyToDocument(scheme, accent, canvasMix);
+		applyToDocument(scheme, theme, chrome, accent, canvasMix);
+	}
+
+	function setTheme(next: ThemePreset | '') {
+		const def = next ? THEME_MAP.get(next) : undefined;
+		theme = def ? def.id : '';
+		if (def) {
+			scheme = def.mode;
+		}
+		try {
+			if (def) {
+				localStorage.setItem('mwap-theme', def.id);
+				localStorage.setItem('color-scheme', def.mode);
+			} else {
+				localStorage.removeItem('mwap-theme');
+			}
+		} catch {
+			// Ignore blocked storage.
+		}
+		applyToDocument(scheme, theme, chrome, accent, canvasMix);
+	}
+
+	function setChrome(next: ChromeLayout) {
+		chrome = VALID_CHROMES.has(next) ? next : 'top-bar';
+		try {
+			localStorage.setItem('mwap-chrome', chrome);
+		} catch {
+			// Ignore blocked storage.
+		}
+		applyToDocument(scheme, theme, chrome, accent, canvasMix);
 	}
 
 	function setAccent(next: AccentPreset) {
@@ -111,7 +319,7 @@ export function createThemeStore() {
 		} catch {
 			// Ignore blocked storage.
 		}
-		applyToDocument(scheme, accent, canvasMix);
+		applyToDocument(scheme, theme, chrome, accent, canvasMix);
 	}
 
 	function setCanvasMix(next: number) {
@@ -122,12 +330,18 @@ export function createThemeStore() {
 		} catch {
 			// Ignore blocked storage.
 		}
-		applyToDocument(scheme, accent, canvasMix);
+		applyToDocument(scheme, theme, chrome, accent, canvasMix);
 	}
 
 	return {
 		get scheme() {
 			return scheme;
+		},
+		get theme() {
+			return theme;
+		},
+		get chrome() {
+			return chrome;
 		},
 		get accent() {
 			return accent;
@@ -140,6 +354,8 @@ export function createThemeStore() {
 		},
 		init,
 		setScheme,
+		setTheme,
+		setChrome,
 		setAccent,
 		setCanvasMix
 	};

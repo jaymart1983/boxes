@@ -1,8 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { ProfileSettingsPanel, type ProfileSettingsTab } from '@mwap/ui';
+	import { AppearanceSettingsPanel, ProfileSettingsPanel, type ProfileSettingsTab } from '@mwap/ui';
 	import { apiFetch, fetchAuthState, type AuthState, type AuthUser } from '$lib/api';
-	import ThemePicker from '$lib/components/ThemePicker.svelte';
 
 	interface PatRow {
 		id: string;
@@ -198,7 +197,7 @@
 
 {#snippet appearanceTab()}
 	<section class="settings-section">
-		<ThemePicker />
+		<AppearanceSettingsPanel />
 	</section>
 {/snippet}
 
@@ -396,8 +395,11 @@
 		gap: 0.25rem;
 		padding: 0.8rem 0.9rem;
 		border-radius: var(--r-md);
-		border: 1px solid var(--border-subtle);
-		background: var(--surface-subtle);
+		border: var(--card-border);
+		background: var(--surface-bg);
+		backdrop-filter: blur(var(--surface-blur));
+		-webkit-backdrop-filter: blur(var(--surface-blur));
+		box-shadow: var(--shadow-card);
 	}
 	.activity-label {
 		font-size: 0.8rem;

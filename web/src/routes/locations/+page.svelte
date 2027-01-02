@@ -591,7 +591,7 @@
 			{:else}
 				<div style="display:flex; flex-direction:column; gap:.85rem;">
 					{#each detail.media as m (m.id)}
-						<div style="border:1px solid var(--border); border-radius:10px; padding:.65rem;">
+						<div style="border:var(--card-border); border-radius:10px; padding:.65rem; background:var(--surface-bg); backdrop-filter:blur(var(--surface-blur)); -webkit-backdrop-filter:blur(var(--surface-blur));">
 							{#if m.medium_url || m.file_url}
 								<a href={m.file_url || m.medium_url || '#'} target="_blank" rel="noopener">
 									<img src={m.medium_url || m.file_url || ''} alt={m.caption || 'Storage overview'} style="width:100%; max-height:240px; object-fit:cover; border-radius:8px;" />
@@ -639,10 +639,12 @@
 
 <style>
 	.lookup-box {
-		background: var(--surface-alt);
-		border: 1px solid var(--border);
+		background: var(--surface-bg);
+		border: var(--card-border);
 		border-radius: 10px;
 		padding: 0.75rem;
+		backdrop-filter: blur(var(--surface-blur));
+		-webkit-backdrop-filter: blur(var(--surface-blur));
 	}
 	.results-list {
 		display: flex;
@@ -657,9 +659,10 @@
 		flex-direction: column;
 		gap: 0.15rem;
 		padding: 0.55rem 0.65rem;
-		border: 1px solid var(--border);
+		border: var(--card-border);
 		border-radius: 8px;
-		background: #ffffff;
+		background: var(--surface-bg);
+		color: var(--text);
 		cursor: pointer;
 	}
 	.place-row.picked {
@@ -667,8 +670,8 @@
 		background: var(--accent-soft);
 	}
 	.facility-info {
-		background: var(--surface-alt);
-		border: 1px solid var(--border);
+		background: var(--surface-bg);
+		border: var(--card-border);
 		border-radius: 10px;
 		padding: 0.75rem;
 		display: flex;
@@ -676,6 +679,8 @@
 		gap: 0.3rem;
 		font-size: 0.9rem;
 		margin-bottom: 0.85rem;
+		backdrop-filter: blur(var(--surface-blur));
+		-webkit-backdrop-filter: blur(var(--surface-blur));
 	}
 	.loc-btn {
 		display: flex;
@@ -683,9 +688,12 @@
 		justify-content: space-between;
 		gap: 0.5rem;
 		padding: 0.6rem 0.75rem;
-		border: 1px solid var(--border);
+		border: var(--card-border);
 		border-radius: 10px;
-		background: var(--surface);
+		background: var(--surface-bg);
+		color: var(--text);
+		backdrop-filter: blur(var(--surface-blur));
+		-webkit-backdrop-filter: blur(var(--surface-blur));
 		cursor: pointer;
 	}
 	.loc-btn.selected {

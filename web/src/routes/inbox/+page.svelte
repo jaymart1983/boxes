@@ -255,7 +255,7 @@
 		<h2 style="margin:0 0 .6rem; font-size:1.02rem;">Recently Auto-Cataloged by AI</h2>
 		<div class="stack" style="gap:.55rem;">
 			{#each recentAi.slice(0, 6) as r (r.id)}
-				<div class="row" style="padding:.5rem .65rem; border:1px solid var(--border); border-radius:8px; gap:.6rem;">
+				<div class="row" style="padding:.5rem .65rem; border:var(--card-border); background:var(--surface-bg); border-radius:8px; gap:.6rem;">
 					{#if r.thumb_url}
 						<img src={r.thumb_url} alt={r.caption || 'Media'} style="width:48px; height:48px; object-fit:cover; border-radius:6px;" />
 					{:else if r.media_kind === 'audio'}
